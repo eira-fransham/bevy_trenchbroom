@@ -46,7 +46,7 @@ pub struct Bsp {
 	pub raw_models: Vec<BspModel>,
 	pub models: Vec<Handle<WorldAsset>>,
 	/// The source data this BSP's assets was created from.
-	pub data: BspData,
+	pub data: Arc<BspData>,
 	/// The entities parsed from the map that was used to construct the scene.
 	pub entities: QuakeMapEntities,
 	/// The transform to apply to the models to convert them to Bevy's coordinate system.

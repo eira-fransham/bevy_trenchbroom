@@ -169,7 +169,7 @@ impl AssetLoader for BspLoader {
 				raw_models: bsp_models,
 				models,
 
-				data,
+				data: Arc::new(data),
 				entities,
 				transform: Transform::from_matrix(Mat4::from_mat3(trenchbroom_to_bevy_mat3)),
 			})
