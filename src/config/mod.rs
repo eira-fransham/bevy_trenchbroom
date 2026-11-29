@@ -200,6 +200,14 @@ pub struct TrenchBroomConfig {
 	#[default(Some(default))]
 	pub embedded_quake_sky_material: Option<fn() -> QuakeSkyMaterial>,
 
+	/// Fragment shader for embedded sky materials, see [`QuakeSkyMaterial::fragment_shader`] for what it has to provide.
+	///
+	/// `None` keeps whatever [`embedded_quake_sky_material`](Self::embedded_quake_sky_material) returns, which is the built-in shader unless it says otherwise.
+	///
+	/// (Default: `None`)
+	#[cfg(all(feature = "client", feature = "bsp"))]
+	pub embedded_quake_sky_shader: Option<AssetPath<'static>>,
+
 	/// If [`Some`], embedded textures with names that start with `*` will use [`LiquidMaterial`](crate::special_textures::LiquidMaterial), and will abide by the `water_alpha` worldspawn key.
 	///
 	/// (Default: `Some(QuakeSkyMaterial::default)`)

@@ -2,6 +2,7 @@ use bevy::{
 	asset::embedded_asset,
 	pbr::{ExtendedMaterial, MaterialExtension},
 	render::render_resource::AsBindGroup,
+	shader::Shader,
 };
 #[cfg(feature = "bsp")]
 use bevy::{
@@ -121,7 +122,12 @@ pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &Stand
 			.load_context
 			.add_labeled_asset(format!("BG_{TEXTURE_PREFIX}{}", view.name), bg);
 
-		let handle = view.add_material(QuakeSkyMaterial { fg, bg, ..default_fn() });
+		let mut sky_material = QuakeSkyMaterial { fg, bg, ..default_fn() };
+		if let Some(path) = &view.tb_config().embedded_quake_sky_shader {
+			sky_material.fragment_shader = Some(view.parent_view.load_context.load(path.clone()));
+		}
+
+		let handle = view.add_material(sky_material);
 
 		return Some(GenericMaterial {
 			handle: handle.into(),
@@ -227,14 +233,25 @@ pub struct QuakeSkyMaterial {
 	#[reflect(ignore, clone)]
 	#[default(Some(Face::Back))]
 	pub cull_mode: Option<Face>,
+
+	/// Replaces the built-in fragment shader in the main pass. `None` uses the built-in shader.
+	///
+	/// The replacement needs a `fragment` entry point, and has the same bindings available:
+	/// the scroll, scale and sphere uniforms at binding 0 (laid out as in `quake_sky.wesl`),
+	/// the foreground texture and sampler at bindings 1 and 2, and the background texture and sampler at bindings 3 and 4.
+	///
+	/// For BSP files this is set from [`TrenchBroomConfig::embedded_quake_sky_shader`].
+	#[reflect(ignore, clone)]
+	pub fragment_shader: Option<Handle<Shader>>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct QuakeSkyKey {
 	/// 0 = `None`, 1 = `Some(Front)`, 2 = `Some(Back)`.
 	///
 	/// Yes, this is dumb.
 	cull_mode: u8,
+	fragment_shader: Option<Handle<Shader>>,
 }
 impl From<&QuakeSkyMaterial> for QuakeSkyKey {
 	fn from(value: &QuakeSkyMaterial) -> Self {
@@ -244,6 +261,7 @@ impl From<&QuakeSkyMaterial> for QuakeSkyKey {
 				Some(Face::Front) => 1,
 				Some(Face::Back) => 2,
 			},
+			fragment_shader: value.fragment_shader.clone(),
 		}
 	}
 }
@@ -276,6 +294,15 @@ impl Material for QuakeSkyMaterial {
 		// This causes some nasty visual errors in some maps.
 		// Why does this fix that? I have no idea !!!!
 		descriptor.primitive.cull_mode = key.bind_group_data.cull_mode();
+
+		// This is also called for the prepass and shadow pipelines, which must keep their own shaders.
+		if let Some(shader) = &key.bind_group_data.fragment_shader
+			&& let Some(fragment) = &mut descriptor.fragment
+			&& !fragment.shader_defs.contains(&"PREPASS_PIPELINE".into())
+		{
+			fragment.shader = shader.clone();
+		}
+
 		Ok(())
 	}
 }
