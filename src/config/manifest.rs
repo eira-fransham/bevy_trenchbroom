@@ -2,7 +2,7 @@ use std::path::Path;
 
 use bevy::platform::collections::HashSet;
 
-use super::TrenchBroomConfig;
+use super::BspLoaderConfig;
 
 /// Static manifest of a directory tree. Paths are stored as `&str`s as `Path::new(...)` isn't stabilized as const at the time of writing.
 #[derive(Debug, Clone, Copy)]
@@ -61,7 +61,7 @@ impl Manifest {
 	}
 }
 
-impl TrenchBroomConfig {
+impl BspLoaderConfig {
 	/// Provides an compile-time manifest of all assets that is used to speed up loading in certain areas.
 	/// Usually only provides a tangible boost for wasm builds.
 	///

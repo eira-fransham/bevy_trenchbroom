@@ -27,8 +27,8 @@ fn main() {
 		.add_systems(Update, make_unlit)
 		.add_plugins(
 			// The `avian_f32` feature automatically adds the Avian physics integration to `TrenchBroomPlugins`.
-			TrenchBroomPlugins(
-				TrenchBroomConfig::new("bevy_trenchbroom_example")
+			BspLoaderPlugins(
+				BspLoaderConfig::new("bevy_trenchbroom_example")
 					.default_solid_scene_hooks(|| SceneHooks::new().convex_collider())
 					.no_bsp_lighting(true),
 			)

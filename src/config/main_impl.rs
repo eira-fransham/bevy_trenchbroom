@@ -9,7 +9,7 @@ use std::path::Path;
 
 use super::*;
 
-impl TrenchBroomConfig {
+impl BspLoaderConfig {
 	/// Creates a new TrenchBroom config. It is recommended to use this over [`TrenchBroomConfig::default`]
 	pub fn new(name: impl Into<String>) -> Self {
 		Self::default().name(name)

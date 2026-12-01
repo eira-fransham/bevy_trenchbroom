@@ -41,9 +41,9 @@ use crate::util::{DEFAULT_MISSING_TEXTURE_SIZE, create_missing_texture};
 /// Contains all the plugins that makes up bevy_trenchbroom. Most of these you don't want to get rid of or change, but there are a few exceptions.
 /// - If you want to change the [`LightingWorkflow`](class::builtin::LightingWorkflow) you're using, set [`LightingClassesPlugin`](class::builtin::LightingClassesPlugin).
 /// - [`WriteTrenchBroomConfigOnStartPlugin`](config::WriteTrenchBroomConfigOnStartPlugin) writes the [`TrenchBroomConfig`] on startup, disable if you want to write it out a different time.
-pub struct TrenchBroomPlugins(pub TrenchBroomConfig);
+pub struct BspLoaderPlugins(pub BspLoaderConfig);
 
-impl PluginGroup for TrenchBroomPlugins {
+impl PluginGroup for BspLoaderPlugins {
 	fn build(self) -> PluginGroupBuilder {
 		let builder = PluginGroupBuilder::start::<Self>()
 			.add(CorePlugin(self.0))
@@ -73,7 +73,7 @@ impl PluginGroup for TrenchBroomPlugins {
 }
 
 /// The plugin at the center of bevy_trenchbroom. Inserts the [`TrenchBroomServer`], [`MaterializePlugin`], and some tiny miscellaneous things.
-pub struct CorePlugin(pub TrenchBroomConfig);
+pub struct CorePlugin(pub BspLoaderConfig);
 
 impl Plugin for CorePlugin {
 	fn build(&self, app: &mut App) {
@@ -92,7 +92,7 @@ impl Plugin for CorePlugin {
 		let asset_server = app.world().resource::<AssetServer>();
 
 		// I'd rather not clone here, but i only have a reference to self
-		app.insert_resource(TrenchBroomServer::new(config.clone(), asset_server));
+		app.insert_resource(BspLoaderAssetServer::new(config.clone(), asset_server));
 	}
 }
 impl CorePlugin {
@@ -100,7 +100,7 @@ impl CorePlugin {
 	pub fn set_lightmap_exposure(
 		mut asset_events: MessageReader<AssetEvent<StandardMaterial>>,
 		mut standard_materials: ResMut<Assets<StandardMaterial>>,
-		tb_server: Res<TrenchBroomServer>,
+		tb_server: Res<BspLoaderAssetServer>,
 	) {
 		let Some(exposure) = tb_server.config.lightmap_exposure else { return };
 
@@ -116,13 +116,13 @@ impl CorePlugin {
 
 /// The main hub of `bevy_trenchbroom`-related data. Similar to [`AssetServer`], all data this stores is reference counted and can be easily cloned.
 #[derive(Resource, Debug, Clone)]
-pub struct TrenchBroomServer {
-	data: Arc<TrenchBroomServerData>,
+pub struct BspLoaderAssetServer {
+	data: Arc<BspLoaderAssetServerData>,
 }
-impl TrenchBroomServer {
-	pub fn new(config: TrenchBroomConfig, asset_server: &AssetServer) -> Self {
+impl BspLoaderAssetServer {
+	pub fn new(config: BspLoaderConfig, asset_server: &AssetServer) -> Self {
 		Self {
-			data: Arc::new(TrenchBroomServerData {
+			data: Arc::new(BspLoaderAssetServerData {
 				config,
 				#[cfg(feature = "client")]
 				missing_material: RwLock::new(asset_server.add(GenericMaterial::new(asset_server.add(StandardMaterial {
@@ -137,15 +137,15 @@ impl TrenchBroomServer {
 		}
 	}
 }
-impl std::ops::Deref for TrenchBroomServer {
-	type Target = TrenchBroomServerData;
+impl std::ops::Deref for BspLoaderAssetServer {
+	type Target = BspLoaderAssetServerData;
 	fn deref(&self) -> &Self::Target {
 		&self.data
 	}
 }
 #[derive(Debug)]
-pub struct TrenchBroomServerData {
-	pub config: TrenchBroomConfig,
+pub struct BspLoaderAssetServerData {
+	pub config: BspLoaderConfig,
 	/// The material used when a texture can't be found when loading a map.
 	pub missing_material: RwLock<Handle<GenericMaterial>>,
 }

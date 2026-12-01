@@ -23,7 +23,7 @@ impl Plugin for BspPlugin {
 		;
 
 		#[cfg(feature = "client")]
-		if !app.world().resource::<TrenchBroomServer>().config.no_bsp_lighting {
+		if !app.world().resource::<BspLoaderAssetServer>().config.no_bsp_lighting {
 			app.add_plugins(lighting::BspLightingPlugin);
 		}
 	}

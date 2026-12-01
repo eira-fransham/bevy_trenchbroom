@@ -20,14 +20,14 @@ use super::*;
 #[derive(TypePath)]
 pub struct QuakeMapLoader {
 	pub asset_server: LoaderAssetServer,
-	pub tb_server: TrenchBroomServer,
+	pub tb_server: BspLoaderAssetServer,
 	pub type_registry: AppTypeRegistry,
 }
 impl FromWorld for QuakeMapLoader {
 	fn from_world(world: &mut World) -> Self {
 		Self {
 			asset_server: LoaderAssetServer::from_world(world),
-			tb_server: world.resource::<TrenchBroomServer>().clone(),
+			tb_server: world.resource::<BspLoaderAssetServer>().clone(),
 			type_registry: world.resource::<AppTypeRegistry>().clone(),
 		}
 	}
@@ -256,7 +256,7 @@ mod tests {
 			.init_asset::<StandardMaterial>()
 			.add_plugins(
 				CorePlugin(
-					TrenchBroomConfig::default()
+					BspLoaderConfig::default()
 						.suppress_invalid_entity_definitions(true)
 				)
 			)

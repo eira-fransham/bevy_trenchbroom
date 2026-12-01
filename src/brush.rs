@@ -349,7 +349,7 @@ impl<'w> BrushSurfacePolygon<'w> {
 /// Combines a bunch of [`BrushSurfacePolygon`]s into a full mesh.
 ///
 /// It is assumed all faces have the same material with the specified `texture_size`.
-pub fn generate_mesh_from_brush_polygons(polygons: &[BrushSurfacePolygon], config: &TrenchBroomConfig, texture_size: UVec2) -> Mesh {
+pub fn generate_mesh_from_brush_polygons(polygons: &[BrushSurfacePolygon], config: &BspLoaderConfig, texture_size: UVec2) -> Mesh {
 	let texture_size = texture_size.as_vec2();
 
 	let mut vertices: Vec<DVec3> = default();

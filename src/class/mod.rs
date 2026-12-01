@@ -199,7 +199,7 @@ pub struct QuakeClassSpawnView<'l, 'w, 'sw> {
 	// 'l: local, 'w: world, 'sw: scene world
 	/// The file type of the map being loaded.
 	pub file_type: MapFileType,
-	pub tb_config: &'l TrenchBroomConfig,
+	pub tb_config: &'l BspLoaderConfig,
 	pub type_registry: &'l TypeRegistry,
 	/// A map of classnames to classes.
 	pub class_map: &'l HashMap<&'static str, &'static ErasedQuakeClass>,

@@ -37,13 +37,13 @@ pub(crate) struct BspLoadCtx<'a, 'lc: 'a> {
 
 #[derive(TypePath)]
 pub struct BspLoader {
-	pub tb_server: TrenchBroomServer,
+	pub tb_server: BspLoaderAssetServer,
 	pub asset_server: crate::util::LoaderAssetServer,
 }
 impl FromWorld for BspLoader {
 	fn from_world(world: &mut World) -> Self {
 		Self {
-			tb_server: world.resource::<TrenchBroomServer>().clone(),
+			tb_server: world.resource::<BspLoaderAssetServer>().clone(),
 			asset_server: crate::util::LoaderAssetServer::from_world(world),
 		}
 	}
@@ -228,7 +228,7 @@ mod tests {
 			.init_asset::<StandardMaterial>()
 			.add_plugins(
 				CorePlugin(
-					TrenchBroomConfig::default()
+					BspLoaderConfig::default()
 						.suppress_invalid_entity_definitions(true)
 				)
 			)

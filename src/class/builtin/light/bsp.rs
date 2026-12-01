@@ -263,7 +263,7 @@ pub struct MixedLight {
 }
 #[cfg(all(feature = "bsp", feature = "client"))]
 impl MixedLight {
-	pub fn create_dynamic_light(&self, bsp_light: &BspLight, tb_config: &TrenchBroomConfig) -> Option<DynamicLight> {
+	pub fn create_dynamic_light(&self, bsp_light: &BspLight, tb_config: &BspLoaderConfig) -> Option<DynamicLight> {
 		if !self.dynamic_enabled {
 			return None;
 		}

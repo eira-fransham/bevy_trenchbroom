@@ -144,7 +144,7 @@ impl<K: Eq + Hash + Clone + fmt::Debug + fmt::Display> TextureSizeCache<K> {
 	/// If this cache already contains `texture`, return the cached size.
 	/// Otherwise, try to load the texture by looking through all [`TrenchBroomConfig::texture_extensions`].
 	#[cfg(not(test))]
-	pub async fn entry(&mut self, texture: K, load_context: &mut LoadContext<'_>, config: &TrenchBroomConfig) -> UVec2 {
+	pub async fn entry(&mut self, texture: K, load_context: &mut LoadContext<'_>, config: &BspLoaderConfig) -> UVec2 {
 		*match self.map.entry(texture.clone()) {
 			Entry::Occupied(x) => x.into_mut(),
 			Entry::Vacant(x) => x.insert('size_searcher: {
@@ -175,7 +175,7 @@ impl<K: Eq + Hash + Clone + fmt::Debug + fmt::Display> TextureSizeCache<K> {
 	/// For tests, loading an image from the immediate loader seems to hang indefinitely. Instead we can return a dummy value.
 	#[expect(unused)]
 	#[cfg(test)]
-	pub async fn entry(&mut self, texture: K, load_context: &mut LoadContext<'_>, config: &TrenchBroomConfig) -> UVec2 {
+	pub async fn entry(&mut self, texture: K, load_context: &mut LoadContext<'_>, config: &BspLoaderConfig) -> UVec2 {
 		UVec2::ONE
 	}
 }

@@ -325,7 +325,7 @@ mod tests {
 				MaterializePlugin::new(TomlMaterialDeserializer),
 				GltfPlugin::default(),
 				ImagePlugin::default(),
-				CorePlugin(TrenchBroomConfig::default().suppress_invalid_entity_definitions(true)),
+				CorePlugin(BspLoaderConfig::default().suppress_invalid_entity_definitions(true)),
 			))
 			.init_asset::<Image>()
 			.init_asset::<BrushesAsset>()

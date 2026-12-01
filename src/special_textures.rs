@@ -196,7 +196,7 @@ pub struct LiquidMaterialExt {
 }
 impl MaterialExtension for LiquidMaterialExt {
 	fn fragment_shader() -> bevy::shader::ShaderRef {
-		"embedded://bevy_trenchbroom/liquid.wesl".into()
+		"embedded://seismon_bsp/liquid.wesl".into()
 	}
 }
 
@@ -279,7 +279,7 @@ impl QuakeSkyKey {
 }
 impl Material for QuakeSkyMaterial {
 	fn fragment_shader() -> bevy::shader::ShaderRef {
-		"embedded://bevy_trenchbroom/quake_sky.wesl".into()
+		"embedded://seismon_bsp/quake_sky.wesl".into()
 	}
 
 	fn alpha_mode(&self) -> AlphaMode {

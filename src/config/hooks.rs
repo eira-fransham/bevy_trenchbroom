@@ -34,7 +34,7 @@ impl<F: ?Sized> Hook<F> {
 /// Various inputs available when loading textures.
 pub struct TextureLoadView<'a, 'b> {
 	pub name: &'a str,
-	pub tb_server: &'a TrenchBroomServer,
+	pub tb_server: &'a BspLoaderAssetServer,
 	pub load_context: &'a mut LoadContext<'b>,
 	/// Because [`LoadContext`] doesn't expose its [`AssetServer`], this does it for you, allowing you do do things you couldn't with just the load context.
 	pub asset_server: &'a AssetServer,
@@ -57,7 +57,7 @@ impl<'a, 'b> TextureLoadView<'a, 'b> {
 
 	/// Shorthand for `self.tb_server.config`.
 	#[inline]
-	pub fn tb_config(&self) -> &'a TrenchBroomConfig {
+	pub fn tb_config(&self) -> &'a BspLoaderConfig {
 		&self.tb_server.config
 	}
 }

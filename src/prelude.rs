@@ -28,13 +28,13 @@ pub use qbsp::{
 #[cfg(all(feature = "client", feature = "bsp"))]
 pub use crate::bsp::lighting::{LightingAnimator, LightingAnimators};
 pub use crate::{
-	TrenchBroomPlugins, TrenchBroomServer,
+	BspLoaderAssetServer, BspLoaderPlugins,
 	class::{
 		QuakeClass, QuakeClassAppExt, ReflectQuakeClass,
 		builtin::{KillTarget, Target, Targetable},
 		scene_hooks::*,
 	},
-	config::TrenchBroomConfig,
+	config::BspLoaderConfig,
 	qmap::QuakeMapEntity,
 	util::IsSceneWorld,
 };

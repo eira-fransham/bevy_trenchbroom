@@ -13,7 +13,7 @@ impl Plugin for WriteTrenchBroomConfigOnStartPlugin {
 	}
 }
 impl WriteTrenchBroomConfigOnStartPlugin {
-	pub fn write(server: Res<TrenchBroomServer>, type_registry: Res<AppTypeRegistry>) {
+	pub fn write(server: Res<BspLoaderAssetServer>, type_registry: Res<AppTypeRegistry>) {
 		match server.config.write_game_config_to_default_directory(&type_registry.read()) {
 			Err(DefaultTrenchBroomGameConfigError::UserdataDirError(DefaultTrenchBroomUserdataDirError::UserDataNotFound(path))) => {
 				// If TrenchBroom isn't installed, we don't want to treat that as an error! Just let the user know that we didn't write anything.
@@ -83,7 +83,7 @@ pub enum DefaultTrenchBroomPreferencesError {
 	WriteError { error: io::Error, path: PathBuf },
 }
 
-impl TrenchBroomConfig {
+impl BspLoaderConfig {
 	/// Writes the configuration into the [default TrenchBroom game config path](https://trenchbroom.github.io/manual/latest/#game_configuration_files).
 	///
 	/// If you want to customize the path, use [`write_game_config`](Self::write_game_config) instead.

@@ -21,7 +21,7 @@ exclude = [
     "rustfmt.toml",
 ]
 keywords = ["bevy"]
-description = "TrenchBroom and ericw-tools integration with Bevy."
+description = "Seismon's fork of `bevy_trenchbroom`"
 
 version.workspace = true
 edition.workspace = true

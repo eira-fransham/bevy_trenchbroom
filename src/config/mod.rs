@@ -25,7 +25,7 @@ use crate::{class::QuakeClassSpawnView, *};
 
 /// The main configuration structure of bevy_trenchbroom.
 #[derive(Debug, Clone, SmartDefault, DefaultBuilder)]
-pub struct TrenchBroomConfig {
+pub struct BspLoaderConfig {
 	/// The format version of the TrenchBroom config file, you almost certainly should not change this.
 	#[default(9)]
 	pub tb_format_version: u16,
@@ -302,7 +302,7 @@ mod tests {
 
 	#[test]
 	fn coordinate_conversions() {
-		let config = TrenchBroomConfig::default();
+		let config = BspLoaderConfig::default();
 
 		let input = vec3(20.6, 1.72, 9.0);
 		assert_eq!(config.from_bevy_space(config.to_bevy_space(input)), input);

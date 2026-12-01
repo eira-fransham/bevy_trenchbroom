@@ -74,8 +74,8 @@ fn main() {
 				})
 				.set(ImagePlugin::default_nearest()),
 		)
-		.add_plugins(TrenchBroomPlugins(
-			TrenchBroomConfig::new("bevy_trenchbroom_example")
+		.add_plugins(BspLoaderPlugins(
+			BspLoaderConfig::new("bevy_trenchbroom_example")
 				.suppress_invalid_entity_definitions(true)
 				.bicubic_lightmap_filtering(true)
 				.compute_lightmap_settings(ComputeLightmapSettings { extrusion: 1, ..default() }),

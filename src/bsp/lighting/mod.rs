@@ -87,7 +87,7 @@ impl BspLightingPlugin {
 		mut commands: Commands,
 		mut query: Query<(Entity, &AnimatedLightingHandle, Option<&mut Mesh3d>), (Without<Lightmap>, Without<IrradianceVolume>)>,
 		animated_lighting_assets: Res<Assets<AnimatedLighting>>,
-		tb_server: Res<TrenchBroomServer>,
+		tb_server: Res<BspLoaderAssetServer>,
 	) {
 		for (entity, animated_lightmap, mesh) in &mut query {
 			let Some(animated_lighting) = animated_lighting_assets.get(&animated_lightmap.0) else { continue };
@@ -261,7 +261,7 @@ impl FromWorld for AnimatedLightingPipeline {
 			label: Some("Composite Lightmap Images Pipeline".into()),
 			layout: vec![lightmap_bind_group_layout.clone(), globals_bind_group_layout.clone()],
 			immediate_size: 0,
-			shader: world.load_asset("embedded://bevy_trenchbroom/bsp/lighting/composite_lightmaps.wesl"),
+			shader: world.load_asset("embedded://seismon_bsp/bsp/lighting/composite_lightmaps.wesl"),
 			shader_defs: vec![],
 			entry_point: Some("main".into()),
 			zero_initialize_workgroup_memory: true,
@@ -272,7 +272,7 @@ impl FromWorld for AnimatedLightingPipeline {
 			label: Some("Composite Irradiance Volume Images Pipeline".into()),
 			layout: vec![irradiance_volume_bind_group_layout.clone(), globals_bind_group_layout.clone()],
 			immediate_size: 0,
-			shader: world.load_asset("embedded://bevy_trenchbroom/bsp/lighting/composite_irradiance_volumes.wesl"),
+			shader: world.load_asset("embedded://seismon_bsp/bsp/lighting/composite_irradiance_volumes.wesl"),
 			shader_defs: vec![],
 			entry_point: Some("main".into()),
 			zero_initialize_workgroup_memory: true,

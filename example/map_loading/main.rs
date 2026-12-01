@@ -73,8 +73,8 @@ impl Light {
 fn main() {
 	// Unfortunately, due to Rust limitations on attributes, we have to build this through a variable.
 	#[allow(unused_mut)]
-	let mut trenchbroom_plugins = TrenchBroomPlugins(
-		TrenchBroomConfig::new("bevy_trenchbroom_example")
+	let mut bsp_loader_plugins = BspLoaderPlugins(
+		BspLoaderConfig::new("bevy_trenchbroom_example")
 			.default_solid_scene_hooks(|| SceneHooks::new().smooth_by_default_angle())
 			.asset_manifest(manifest!("assets")),
 	)
@@ -86,7 +86,7 @@ fn main() {
 	// This is feature locked for headless to work.
 	#[cfg(all(not(target_family = "wasm"), feature = "example_client"))]
 	{
-		trenchbroom_plugins = trenchbroom_plugins.disable::<WriteTrenchBroomConfigOnStartPlugin>();
+		bsp_loader_plugins = bsp_loader_plugins.disable::<WriteTrenchBroomConfigOnStartPlugin>();
 	}
 
 	App::new()
@@ -98,7 +98,7 @@ fn main() {
 				})
 				.set(ImagePlugin::default_nearest()),
 		)
-		.add_plugins(trenchbroom_plugins)
+		.add_plugins(bsp_loader_plugins)
 		.add_plugins(example_commons::ExampleCommonsPlugin)
 		.add_systems(PostStartup, setup_scene)
 		.run();
