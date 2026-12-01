@@ -2034,17 +2034,6 @@ dependencies = [
 
 [[package]]
 name = "bevy_trenchbroom_macros"
-version = "0.3.2"
-dependencies = [
- "deluxe",
- "heck 0.5.0",
- "proc-macro2",
- "quote",
- "syn 2.0.114",
-]
-
-[[package]]
-name = "bevy_trenchbroom_macros"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2b6c9f2a256296e5497bb36b0748c07fc8ef9e265b7bdf878b8926e641d0854"
@@ -2347,7 +2336,7 @@ name = "bsp_loading"
 version = "0.3.2"
 dependencies = [
  "bevy",
- "bevy_trenchbroom_macros 0.16.1",
+ "bevy_trenchbroom_macros",
  "enumflags2",
  "example_commons",
  "seismon-bsp",
@@ -4429,7 +4418,7 @@ name = "map_loading"
 version = "0.3.2"
 dependencies = [
  "bevy",
- "bevy_trenchbroom_macros 0.16.1",
+ "bevy_trenchbroom_macros",
  "example_commons",
  "seismon-bsp",
  "smart-default",
@@ -5342,7 +5331,7 @@ version = "0.3.2"
 dependencies = [
  "avian3d",
  "bevy",
- "bevy_trenchbroom_macros 0.16.1",
+ "bevy_trenchbroom_macros",
  "example_commons",
  "seismon-bsp",
 ]
@@ -5975,7 +5964,7 @@ dependencies = [
  "bevy_materialize",
  "bevy_mesh",
  "bevy_reflect",
- "bevy_trenchbroom_macros 0.16.1",
+ "bevy_trenchbroom_macros",
  "bytemuck",
  "default-struct-builder",
  "disjoint-sets",

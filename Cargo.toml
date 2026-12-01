@@ -1,5 +1,5 @@
 [workspace]
-members = ["example/*", "macros"]
+members = ["example/*"]
 
 [workspace.package]
 version = "0.3.2"
