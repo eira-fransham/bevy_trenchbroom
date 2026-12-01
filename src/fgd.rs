@@ -553,6 +553,8 @@ mod tests {
 	#[allow(unused)]
 	use super::*;
 
+	use bevy_trenchbroom_macros::*;
+
 	/// Some BSPs in the wild have spaces in their property values.
 	#[test]
 	fn properties_with_spaces() {

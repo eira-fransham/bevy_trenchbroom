@@ -4,6 +4,8 @@ use crate::util::DynamicLight;
 
 use super::*;
 
+use bevy_trenchbroom_macros::*;
+
 /// Contains properties used by the `ericw-tools` compiler for any entity with a classname starting with the first five letters "light". E.g. "light", "light_spot", "light_flame_small_yellow", etc.
 ///
 /// This is a combined class instead of split into point, spot, and directional lights because `ericw-tools` makes no distinction based on entity type. You have to specify per-entity what kind of light it is.

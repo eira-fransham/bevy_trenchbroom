@@ -1,4 +1,5 @@
-use super::*;
+use crate::prelude::*;
+use bevy_trenchbroom_macros::*;
 
 /// Defines the single-player start point and direction.
 ///

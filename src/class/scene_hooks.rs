@@ -285,6 +285,8 @@ mod tests {
 	#[allow(unused)]
 	use super::*;
 
+	use bevy_trenchbroom_macros::*;
+
 	#[test]
 	#[ignore]
 	#[cfg(feature = "client")]

@@ -38,5 +38,3 @@ pub use crate::{
 	qmap::QuakeMapEntity,
 	util::IsSceneWorld,
 };
-
-pub use bevy_trenchbroom_macros::*;

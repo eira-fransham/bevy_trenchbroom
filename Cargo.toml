@@ -2,14 +2,14 @@
 members = ["example/*", "macros"]
 
 [workspace.package]
-version = "0.13.0-rc.1"
+version = "0.3.2"
 edition = "2024"
-authors = ["Noxmore"]
-repository = "https://github.com/Noxmore/bevy_trenchbroom"
+authors = ["Noxmore", "Eira Fransham"]
+repository = "https://github.com/eira-fransham/seismon-bsp"
 license = "MIT OR Apache-2.0"
 
 [package]
-name = "bevy_trenchbroom"
+name = "seismon-bsp"
 readme = "readme.md"
 categories = ["game-development"]
 exclude = [
@@ -18,7 +18,6 @@ exclude = [
     "/ci",
     "/.github",
     "/compile_map_*.sh",
-    "/Release Checklist.md",
     "rustfmt.toml",
 ]
 keywords = ["bevy"]
@@ -38,12 +37,16 @@ avian3d = { version = "0.8", default-features = false, features = [
     "collider-from-mesh",
 ] }
 smart-default = "0.7"
+# We use upstream macros since the traits are still compatible with it
+# Seismon mostly doesn't use these macros, so unlike `bevy_trenchbroom`,
+# we don't re-export it
+bevy_trenchbroom_macros = "0.16.1"
 
 example_commons = { path = "example/example_commons" }
-bevy_trenchbroom = { version = "0.13.0-rc.1", path = ".", default-features = false }
+seismon-bsp = { version = "0.3.2", path = ".", default-features = false }
 
 [dependencies]
-bevy_trenchbroom_macros = "0.16.1"
+bevy_trenchbroom_macros.workspace = true
 
 avian3d = { workspace = true, optional = true }
 

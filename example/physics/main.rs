@@ -1,10 +1,14 @@
+extern crate seismon_bsp as bevy_trenchbroom;
+
 use avian3d::prelude::*;
 use bevy::prelude::*;
-use bevy_trenchbroom::bsp::Bsp;
-use bevy_trenchbroom::config::WriteTrenchBroomConfigOnStartPlugin;
-use bevy_trenchbroom::geometry::LocalSpaceBrushes;
-use bevy_trenchbroom::physics::ConvexCollision;
-use bevy_trenchbroom::prelude::*;
+use seismon_bsp::bsp::Bsp;
+use seismon_bsp::config::WriteTrenchBroomConfigOnStartPlugin;
+use seismon_bsp::geometry::LocalSpaceBrushes;
+use seismon_bsp::physics::ConvexCollision;
+use seismon_bsp::prelude::*;
+
+use bevy_trenchbroom_macros::*;
 
 #[solid_class]
 pub struct FuncDoor;

@@ -1,5 +1,7 @@
 use super::*;
 
+use bevy_trenchbroom_macros::*;
+
 // Iconsprites are quite user-specific. I've opted to just put a pretty generic generic path of `sprites/light_*.png`. Should work for most users.
 
 //////////////////////////////////////////////////////////////////////////////////

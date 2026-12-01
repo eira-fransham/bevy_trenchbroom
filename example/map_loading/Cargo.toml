@@ -13,7 +13,9 @@ doc = false
 
 [dependencies]
 bevy.workspace = true
-bevy_trenchbroom.workspace = true
+seismon-bsp.workspace = true
+# Upstream macros - `seismon-bsp` doesn't re-export it since it's not used in Seismon
+bevy_trenchbroom_macros.workspace = true
 example_commons.workspace = true
 smart-default.workspace = true
 
@@ -21,4 +23,8 @@ smart-default.workspace = true
 
 [features]
 default = ["example_client"]
-example_client = ["bevy_trenchbroom/client", "example_commons/client", "bevy/default"]
+example_client = [
+    "seismon-bsp/client",
+    "example_commons/client",
+    "bevy/default",
+]

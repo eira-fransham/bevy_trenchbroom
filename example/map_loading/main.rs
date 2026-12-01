@@ -1,13 +1,19 @@
 #![allow(unexpected_cfgs)]
 
+// So we can reuse the upstream macros
+extern crate seismon_bsp as bevy_trenchbroom;
+
 #[cfg(feature = "example_client")]
 use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
 use bevy::prelude::*;
-use bevy_trenchbroom::class::builtin::LightingClassesPlugin;
-use bevy_trenchbroom::class::builtin::LightingWorkflow;
+use seismon_bsp::class::builtin::LightingClassesPlugin;
+use seismon_bsp::class::builtin::LightingWorkflow;
 #[allow(unused)]
-use bevy_trenchbroom::config::WriteTrenchBroomConfigOnStartPlugin;
-use bevy_trenchbroom::prelude::*;
+use seismon_bsp::config::WriteTrenchBroomConfigOnStartPlugin;
+use seismon_bsp::prelude::*;
+
+use bevy_trenchbroom_macros::*;
+
 use smart_default::SmartDefault;
 
 #[solid_class]

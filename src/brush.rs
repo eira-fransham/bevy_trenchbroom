@@ -105,7 +105,7 @@ pub struct Brush {
 }
 
 impl Brush {
-	/// Converts a brush from the [`quake_map`] crate to a bevy_trenchbroom brush.
+	/// Converts a brush from the [`quake_map`] crate to a seismon-bsp brush.
 	pub(crate) fn from_quake_map(brush: &quake_map::Brush) -> Self {
 		Self {
 			surfaces: brush

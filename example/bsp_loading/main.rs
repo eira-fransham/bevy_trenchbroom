@@ -1,14 +1,18 @@
 #![allow(unexpected_cfgs)]
 
+extern crate seismon_bsp as bevy_trenchbroom;
+
 #[cfg(feature = "example_client")]
 use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
 use bevy::math::*;
 use bevy::prelude::*;
-use bevy_trenchbroom::bsp::Bsp;
-use bevy_trenchbroom::class::builtin::*;
-use bevy_trenchbroom::fgd::FgdFlags;
-use bevy_trenchbroom::prelude::*;
 use enumflags2::*;
+use seismon_bsp::bsp::Bsp;
+use seismon_bsp::class::builtin::BspSolidEntity;
+use seismon_bsp::fgd::FgdFlags;
+use seismon_bsp::prelude::*;
+
+use bevy_trenchbroom_macros::*;
 
 #[solid_class(base(BspSolidEntity))]
 #[derive(Default)]

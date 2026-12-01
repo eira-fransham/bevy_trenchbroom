@@ -355,6 +355,8 @@ impl QuakeClassAppExt for App {
 mod tests {
 	use super::*;
 
+	use bevy_trenchbroom_macros::*;
+
 	#[cfg(all(feature = "client", feature = "bsp"))]
 	#[test]
 	fn derives_from() {

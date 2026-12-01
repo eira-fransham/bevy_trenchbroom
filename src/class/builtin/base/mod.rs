@@ -7,6 +7,8 @@ mod bsp;
 #[cfg(feature = "bsp")]
 pub use bsp::*;
 
+use bevy_trenchbroom_macros::*;
+
 /// The prefix used by base classes provided by bevy_trenchbroom.
 ///
 /// You should not use this prefix in your base classes to avoid conflicts.

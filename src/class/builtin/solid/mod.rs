@@ -5,6 +5,8 @@ mod bsp;
 #[cfg(feature = "bsp")]
 pub use bsp::*;
 
+use bevy_trenchbroom_macros::*;
+
 #[derive(Default)]
 pub struct SolidClassesPlugin;
 impl Plugin for SolidClassesPlugin {
