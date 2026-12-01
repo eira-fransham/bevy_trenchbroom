@@ -1,6 +1,6 @@
 use brush::Brush;
 #[cfg(feature = "bsp")]
-use bsp::BspBrushesAsset;
+use bsp::BrushHullsAsset;
 #[cfg(all(feature = "client", feature = "bsp"))]
 use bsp::lighting::AnimatedLighting;
 
@@ -11,7 +11,7 @@ impl Plugin for GeometryPlugin {
 	fn build(&self, app: &mut App) {
 		#[rustfmt::skip]
 		app
-			.init_asset::<BrushList>()
+			.init_asset::<BrushesAsset>()
 		;
 	}
 }
@@ -24,17 +24,24 @@ pub enum Brushes {
 	/// Brushes are stored directly in the component itself, useful if you need to dynamically edit brushes.
 	///
 	/// NOTE: Dynamic brush mesh generation is not officially supported. ([see issue](https://github.com/Noxmore/bevy_trenchbroom/issues/25))
-	Owned(BrushList),
+	Owned(BrushesAsset),
 	/// Reads an asset instead for completely static geometry.
-	Shared(Handle<BrushList>),
+	Shared(Handle<BrushesAsset>),
 	/// Used with the `BRUSHLIST` BSPX lump. Collision only.
 	#[cfg(feature = "bsp")]
-	Bsp(Handle<BspBrushesAsset>),
+	Bsp(Handle<BrushHullsAsset>),
 }
 
+/// Component marking that a solid entity comes from a BSP and thus has local-space brush geometry. Not feature locked because the `add_convex_colliders` function would basically have to be duplicated.
+/// This is kind of a hack because I don't feel like figuring out how to translate a brush.
+#[derive(Component, Reflect, Clone)]
+#[component(storage = "SparseSet")]
+#[reflect(Component)]
+pub struct LocalSpaceBrushes;
+
 #[derive(Asset, Reflect, Debug, Clone)]
-pub struct BrushList(pub Vec<Brush>);
-impl std::ops::Deref for BrushList {
+pub struct BrushesAsset(pub Vec<Brush>);
+impl std::ops::Deref for BrushesAsset {
 	type Target = [Brush];
 
 	fn deref(&self) -> &Self::Target {
@@ -44,7 +51,7 @@ impl std::ops::Deref for BrushList {
 
 #[derive(Reflect, Debug, Clone, PartialEq, Eq)]
 pub struct MapGeometryTexture {
-	pub name: String,
+	pub name: Option<String>,
 	pub material: Handle<GenericMaterial>,
 	#[cfg(all(feature = "client", feature = "bsp"))]
 	pub lightmap: Option<Handle<AnimatedLighting>>,
@@ -56,4 +63,4 @@ pub struct MapGeometryTexture {
 /// Marker component that marks meshes as level geometry produced by brushes.
 #[derive(Component, Reflect, Clone)]
 #[reflect(Component)]
-pub struct MapGeometry;
+pub struct BrushGeometry;

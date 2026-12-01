@@ -1,4 +1,6 @@
 //! Contains Brush definitions, math, and mesh generation.
+use bevy::platform::collections::HashSet;
+use std::mem;
 
 use crate::*;
 use bevy_mesh::{Indices, PrimitiveTopology};
@@ -103,22 +105,19 @@ pub struct Brush {
 }
 
 impl Brush {
-	/// Converts a brush from [`quake_util`] to a bevy_trenchbroom brush.
-	pub(crate) fn from_quake_util(brush: &quake_util::qmap::Brush, config: &TrenchBroomConfig) -> Self {
+	/// Converts a brush from the [`quake_map`] crate to a seismon-bsp brush.
+	pub(crate) fn from_quake_map(brush: &quake_map::Brush) -> Self {
 		Self {
 			surfaces: brush
 				.iter()
 				.map(|surface| BrushSurface {
-					plane: BrushPlane::from_triangle(surface.half_space.map(|half_space| config.to_bevy_space_f64(DVec3::from(half_space)))),
+					plane: BrushPlane::from_triangle(surface.half_space.map(DVec3::from)),
 					texture: surface.texture.to_string_lossy().to_string(),
 					uv: BrushUV {
 						offset: DVec2::from(surface.alignment.offset).as_vec2(),
 						rotation: surface.alignment.rotation as f32,
 						scale: DVec2::from(surface.alignment.scale).as_vec2(),
-						axes: surface
-							.alignment
-							.axes
-							.map(|axes| axes.map(|axes_vec| config.to_bevy_space_f64(DVec3::from(axes_vec)))),
+						axes: surface.alignment.axes.map(|axes| axes.map(DVec3::from)),
 					},
 				})
 				.collect(),
@@ -401,6 +400,8 @@ pub fn generate_mesh_from_brush_polygons(polygons: &[BrushSurfacePolygon], confi
 	}
 	mesh.insert_indices(Indices::U32(indices));
 
+	// Servers don't care about things like normal maps.
+	#[cfg(feature = "client")]
 	if !polygons.is_empty()
 		&& let Err(err) = mesh.generate_tangents()
 	{

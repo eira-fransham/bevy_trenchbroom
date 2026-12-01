@@ -1,8 +1,10 @@
+use core::fmt;
+use std::any::TypeId;
 pub mod builtin;
-pub mod spawn_hooks;
+pub mod scene_hooks;
 
 use bevy::{asset::LoadContext, platform::collections::HashSet};
-use bevy_reflect::{FromType, GetTypeRegistration, TypeRegistry};
+use bevy_reflect::{CreateTypeData, GetTypeRegistration, TypeRegistry};
 use qmap::QuakeMapEntity;
 
 use crate::{geometry::MapGeometryTexture, util::MapFileType, *};
@@ -81,6 +83,17 @@ pub enum QuakeClassPropertyType {
 	/// API is different than other variants because of integration with [`enumflags2`].
 	Flags(fn() -> Box<dyn Iterator<Item = (u32, &'static str)>>),
 }
+impl QuakeClassPropertyType {
+	/// Like PartialEq, but [`QuakeClassPropertyType::Flags`] ignores the function contains within for better determinism.
+	pub fn rough_eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Value(s), Self::Value(other_s)) => s == other_s,
+			(Self::Choices(choices), Self::Choices(other_choices)) => choices == other_choices,
+			(Self::Flags(_), Self::Flags(_)) => true,
+			_ => false,
+		}
+	}
+}
 
 impl Default for QuakeClassPropertyType {
 	fn default() -> Self {
@@ -126,7 +139,7 @@ impl QuakeClassInfo {
 	pub fn derives_from<T: QuakeClass>(&self) -> bool {
 		self.base
 			.iter()
-			.any(|class| class.id() == TypeId::of::<T>() || class.info.derives_from::<T>())
+			.any(|class| class.type_id == TypeId::of::<T>() || class.info.derives_from::<T>())
 	}
 
 	/// Returns the path of the in-editor model of this class.
@@ -150,6 +163,25 @@ impl QuakeClassInfo {
 			return None;
 		}
 		Some(model.trim_matches('"'))
+	}
+
+	/// If any property in this class or its base classes has this property type, returns `true`, else `false`.
+	///
+	/// NOTE: See [`QuakeClassPropertyType::rough_eq`] documentation for limitations.
+	pub fn contains_property_type(&self, property_type: QuakeClassPropertyType) -> bool {
+		for property in self.properties {
+			if property.ty.rough_eq(&property_type) {
+				return true;
+			}
+		}
+
+		for base in self.base {
+			if base.info.contains_property_type(property_type) {
+				return true;
+			}
+		}
+
+		false
 	}
 }
 
@@ -220,43 +252,46 @@ pub type QuakeClassSpawnFn = fn(&mut QuakeClassSpawnView) -> anyhow::Result<()>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ErasedQuakeClass {
-	/// The Rust type of this class. Is a function because `TypeId::of` is not yet stable as a const fn.
-	pub type_id: fn() -> TypeId,
+	/// The Rust type of this class.
+	pub type_id: TypeId,
 	pub info: QuakeClassInfo,
 	pub spawn_fn: QuakeClassSpawnFn,
 }
 impl ErasedQuakeClass {
 	pub const fn of<T: QuakeClass>() -> Self {
 		Self {
-			type_id: TypeId::of::<T>,
+			type_id: TypeId::of::<T>(),
 			info: T::CLASS_INFO,
 			spawn_fn: T::class_spawn,
 		}
 	}
 
+	/// Calls [`Self::spawn_fn`] recursively for all base classes. For almost all cases, you should use the [`spawn_quake_entity_into_scene`] function instead of this.
 	pub fn apply_spawn_fn_recursive(&self, view: &mut QuakeClassSpawnView) -> anyhow::Result<()> {
 		self.apply_spawn_fn_recursive_internal(view, &mut default())
 	}
 
 	fn apply_spawn_fn_recursive_internal(&self, view: &mut QuakeClassSpawnView, spawned_classes: &mut HashSet<TypeId>) -> anyhow::Result<()> {
 		for base in self.info.base {
-			if spawned_classes.contains(&base.id()) {
+			if spawned_classes.contains(&base.type_id) {
 				continue;
 			}
 			base.apply_spawn_fn_recursive_internal(view, spawned_classes)?;
-			spawned_classes.insert(base.id());
+			spawned_classes.insert(base.type_id);
 		}
 
 		(self.spawn_fn)(view)?;
 
 		Ok(())
 	}
+}
 
-	/// The Rust type of this [`QuakeClass`]. Not called `type_id` as to not shadow [`Any`].
-	#[inline]
-	pub fn id(&self) -> TypeId {
-		(self.type_id)()
-	}
+/// Fully spawns a Quake entity into a scene through a [`QuakeClassSpawnView`], calling [`ErasedQuakeClass::spawn_fn`] recursively for all base classes, as well as pre and post scene hooks.
+pub fn spawn_quake_entity_into_scene(view: &mut QuakeClassSpawnView) -> anyhow::Result<()> {
+	// We use string formatting because I am not a fan of anyhow's context adding system
+	(view.tb_config.pre_scene_spawn_hook)(view).map_err(|err| anyhow!("pre_spawn_hook: {err}"))?;
+	view.class.apply_spawn_fn_recursive(view)?;
+	(view.tb_config.post_scene_spawn_hook)(view).map_err(|err| anyhow!("post_spawn_hook: {err}"))
 }
 
 /// Reflects [`QuakeClass::ERASED_CLASS`]. Any type with this data in the type registry will be considered a registered [`QuakeClass`], unless not [`enabled`](Self::enabled).
@@ -265,8 +300,8 @@ pub struct ReflectQuakeClass {
 	pub erased_class: &'static ErasedQuakeClass,
 	pub enabled: bool,
 }
-impl<T: QuakeClass> FromType<T> for ReflectQuakeClass {
-	fn from_type() -> Self {
+impl<T: QuakeClass> CreateTypeData<T> for ReflectQuakeClass {
+	fn create_type_data(_: ()) -> Self {
 		Self {
 			erased_class: T::ERASED_CLASS,
 			enabled: true,
@@ -320,6 +355,8 @@ impl QuakeClassAppExt for App {
 mod tests {
 	use super::*;
 
+	use bevy_trenchbroom_macros::*;
+
 	#[cfg(all(feature = "client", feature = "bsp"))]
 	#[test]
 	fn derives_from() {
@@ -341,22 +378,24 @@ mod tests {
 		static mut CLASS_CALLED: bool = false;
 
 		#[base_class(
-			hooks(SpawnHooks::new().push(|_| {
+			hooks(SceneHooks::new().push(|_| {
 				assert!(unsafe { !BASE_CALLED });
 				unsafe { BASE_CALLED = true; }
 				Ok(())
 			}))
 		)]
+		#[reflect(no_auto_register)]
 		struct Base;
 
 		#[point_class(
 			base(Base, Base),
-			hooks(SpawnHooks::new().push(|_| {
+			hooks(SceneHooks::new().push(|_| {
 				assert!(unsafe { !CLASS_CALLED });
 				unsafe { CLASS_CALLED = true; }
 				Ok(())
 			}))
 		)]
+		#[reflect(no_auto_register)]
 		struct Class;
 
 		let asset_server = create_test_asset_server();

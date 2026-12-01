@@ -1,14 +1,20 @@
 #![allow(unexpected_cfgs)]
 
+// So we can reuse the upstream macros
+extern crate seismon_bsp as bevy_trenchbroom;
+
 #[cfg(feature = "example_client")]
 use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
-use bevy::math::*;
 use bevy::prelude::*;
-use bevy_trenchbroom::class::builtin::LightingClassesPlugin;
-use bevy_trenchbroom::class::builtin::LightingWorkflow;
-use bevy_trenchbroom::config::WriteTrenchBroomConfigOnStartPlugin;
-use bevy_trenchbroom::prelude::*;
-use nil::prelude::*;
+use seismon_bsp::class::builtin::LightingClassesPlugin;
+use seismon_bsp::class::builtin::LightingWorkflow;
+#[allow(unused)]
+use seismon_bsp::config::WriteTrenchBroomConfigOnStartPlugin;
+use seismon_bsp::prelude::*;
+
+use bevy_trenchbroom_macros::*;
+
+use smart_default::SmartDefault;
 
 #[solid_class]
 pub struct FuncDetail;
@@ -33,7 +39,7 @@ impl Cube {
 #[point_class(
 	model("models/mushroom.glb"),
 	size(-4 -4 0, 4 4 16),
-	hooks(SpawnHooks::new().spawn_class_gltf::<Self>()),
+	hooks(SceneHooks::new().spawn_class_gltf::<Self>()),
 )]
 pub struct Mushroom;
 
@@ -57,7 +63,7 @@ impl Light {
 			entity.insert(PointLight {
 				color: light._color,
 				intensity: light.light * 1000.,
-				shadows_enabled: true,
+				shadow_maps_enabled: true,
 				..default()
 			});
 		});
@@ -65,28 +71,42 @@ impl Light {
 }
 
 fn main() {
+	// Unfortunately, due to Rust limitations on attributes, we have to build this through a variable.
+	#[allow(unused_mut)]
+	let mut trenchbroom_plugins = TrenchBroomPlugins(
+		TrenchBroomConfig::new("bevy_trenchbroom_example")
+			.default_solid_scene_hooks(|| SceneHooks::new().smooth_by_default_angle())
+			.asset_manifest(manifest!("assets")),
+	)
+	.build()
+	// This is because we use a custom light class for parity with bsp_loading.
+	.set(LightingClassesPlugin(LightingWorkflow::Custom));
+
+	// I use bsp_loading to write the config.
+	// This is feature locked for headless to work.
+	#[cfg(all(not(target_family = "wasm"), feature = "example_client"))]
+	{
+		trenchbroom_plugins = trenchbroom_plugins.disable::<WriteTrenchBroomConfigOnStartPlugin>();
+	}
+
 	App::new()
-		.add_plugins(DefaultPlugins.set(AssetPlugin {
-			file_path: "../../assets".s(),
-			..default()
-		}))
 		.add_plugins(
-			TrenchBroomPlugins(
-				TrenchBroomConfig::new("bevy_trenchbroom_example").default_solid_spawn_hooks(|| SpawnHooks::new().smooth_by_default_angle()),
-			)
-			.build()
-			// I use bsp_loading to write the config.
-			.disable::<WriteTrenchBroomConfigOnStartPlugin>()
-			// This is because we use a custom light class for parity with bsp_loading.
-			.set(LightingClassesPlugin(LightingWorkflow::Custom)),
+			DefaultPlugins
+				.set(AssetPlugin {
+					file_path: "../../assets".to_string(),
+					..default()
+				})
+				.set(ImagePlugin::default_nearest()),
 		)
+		.add_plugins(trenchbroom_plugins)
 		.add_plugins(example_commons::ExampleCommonsPlugin)
 		.add_systems(PostStartup, setup_scene)
 		.run();
 }
 
 fn setup_scene(mut commands: Commands, asset_server: Res<AssetServer>) {
-	commands.spawn(SceneRoot(asset_server.load("maps/example.map#Scene")));
+	let map = std::env::args().nth(1).unwrap_or("example.map".to_string());
+	commands.spawn(WorldAssetRoot(asset_server.load(format!("maps/{map}#Scene"))));
 
 	#[cfg(feature = "example_client")]
 	commands.spawn((

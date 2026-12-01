@@ -1,5 +1,9 @@
-use bevy_reflect::{DynamicEnum, DynamicVariant, Enum, GetTypeRegistration, TypeRegistry};
+use bevy_reflect::{
+	GetTypeRegistration, TypeRegistry,
+	enums::{DynamicEnum, DynamicVariant, Enum},
+};
 use class::{ChoicesKey, QuakeClassPropertyType};
+use core::fmt;
 use enumflags2::{BitFlag, BitFlags};
 
 use crate::*;
@@ -24,14 +28,14 @@ pub fn write_fgd(type_registry: &TypeRegistry) -> String {
 		if class.info.ty.is_base()
 			&& classes
 				.iter()
-				.all(|checking_class| !checking_class.info.base.iter().any(|base| base.id() == class.id()))
+				.all(|checking_class| !checking_class.info.base.iter().any(|base| base.type_id == class.type_id))
 		{
 			continue;
 		}
 
 		// Validate that all inherited classes are registered.
 		for base in class.info.base {
-			if !type_registry.contains(base.id()) {
+			if !type_registry.contains(base.type_id) {
 				error!("`{}`'s base class `{}` isn't registered, skipping", class.info.name, base.info.name);
 				continue 'class_loop;
 			}
@@ -225,7 +229,7 @@ impl FgdType for IntBool {
 	}
 
 	fn fgd_to_string_unquoted(&self) -> String {
-		if self.0 { "1".s() } else { "0".s() }
+		if self.0 { "1".to_string() } else { "0".to_string() }
 	}
 }
 
@@ -250,9 +254,9 @@ impl FgdType for IntBoolOverride {
 	}
 	fn fgd_to_string_unquoted(&self) -> String {
 		match self {
-			Self::Enable => "1".s(),
-			Self::Inherit => "0".s(),
-			Self::Disable => "-1".s(),
+			Self::Enable => "1".to_string(),
+			Self::Inherit => "0".to_string(),
+			Self::Disable => "-1".to_string(),
 		}
 	}
 }
@@ -380,7 +384,47 @@ impl FgdType for LightmapStyle {
 	const PROPERTY_TYPE: QuakeClassPropertyType = u8::PROPERTY_TYPE;
 
 	fn fgd_parse(input: &str) -> anyhow::Result<Self> {
+		// Fallback for empty strings for compatibility.
+		if input.trim().is_empty() {
+			return Ok(Self::NORMAL);
+		}
+
 		u8::fgd_parse(input).map(Self)
+	}
+
+	fn fgd_to_string_unquoted(&self) -> String {
+		self.0.fgd_to_string_unquoted()
+	}
+}
+
+/// Name of entity to trigger. Provides a drop-down list of other entity's [`target_source`](TargetSource) values.
+///
+/// This is very useful for handling multiple outputs of an entity.
+#[derive(Reflect, Debug, Clone, Default, PartialEq, Hash, Deref, DerefMut, Serialize, Deserialize)]
+pub struct TargetDestination(pub String);
+impl FgdType for TargetDestination {
+	const PROPERTY_TYPE: QuakeClassPropertyType = QuakeClassPropertyType::Value("target_destination");
+
+	fn fgd_parse(input: &str) -> anyhow::Result<Self> {
+		String::fgd_parse(input).map(Self)
+	}
+
+	fn fgd_to_string_unquoted(&self) -> String {
+		self.0.fgd_to_string_unquoted()
+	}
+}
+
+/// Marks property as being the name that other entities may target.
+///
+/// NOTE: There isn't a separate between sources: any [`TargetDestination`] can target any [`TargetSource`],
+/// so, unless you know what you're doing, you should probably use the [`Targetable`] base class instead of a new property.
+#[derive(Reflect, Debug, Clone, Default, PartialEq, Hash, Deref, DerefMut, Serialize, Deserialize)]
+pub struct TargetSource(pub String);
+impl FgdType for TargetSource {
+	const PROPERTY_TYPE: QuakeClassPropertyType = QuakeClassPropertyType::Value("target_source");
+
+	fn fgd_parse(input: &str) -> anyhow::Result<Self> {
+		String::fgd_parse(input).map(Self)
 	}
 
 	fn fgd_to_string_unquoted(&self) -> String {
@@ -435,7 +479,12 @@ impl<
 		Box::new((0..enum_info.variant_len()).flat_map(|variant_idx| {
 			let variant = enum_info.variant_at(variant_idx)?;
 			let Ok(variant) = variant.as_unit_variant() else { return None };
+
+			#[cfg(feature = "documentation")]
 			let title = variant.docs().map(str::trim).unwrap_or(variant.name());
+			#[cfg(not(feature = "documentation"))]
+			let title = variant.name();
+
 			let value = T::from_reflect(&DynamicEnum::new(variant.name(), DynamicVariant::Unit))?;
 
 			Some((BitFlags::from_flag(value).bits().into(), title))
@@ -503,6 +552,8 @@ impl<T: FgdType> FgdType for Option<T> {
 mod tests {
 	#[allow(unused)]
 	use super::*;
+
+	use bevy_trenchbroom_macros::*;
 
 	/// Some BSPs in the wild have spaces in their property values.
 	#[test]

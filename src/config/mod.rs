@@ -1,34 +1,27 @@
-flat! {
-	hooks;
-	main_impl;
-	#[cfg(feature = "client")]
-	set_sampler;
-	tb_types;
-	writing;
-}
+use std::{borrow::Cow, path::PathBuf};
+mod hooks;
+pub use hooks::*;
+mod main_impl;
+mod manifest;
+pub use manifest::*;
+mod tb_types;
+pub use tb_types::*;
+mod writing;
+pub use writing::*;
 
 pub use crate::bevy_materialize::load::simple::SimpleGenericMaterialLoader;
 use bevy::{
 	asset::{AssetPath, LoadContext, RenderAssetUsages},
-	image::ImageSampler,
+	platform::collections::HashSet,
 	tasks::BoxedFuture,
 };
 use fgd::FgdType;
 use qmap::QuakeMapEntities;
-use util::{BevyTrenchbroomCoordinateConversions, ImageSamplerRepeatExt};
+use util::BevyTrenchbroomCoordinateConversions;
 
 #[cfg(all(feature = "client", feature = "bsp"))]
 use crate::special_textures::{LiquidMaterialExt, QuakeSkyMaterial};
 use crate::{class::QuakeClassSpawnView, *};
-
-pub struct ConfigPlugin;
-impl Plugin for ConfigPlugin {
-	fn build(&self, #[allow(unused)] app: &mut App) {
-		// This is in PostUpdate to happen after SpawnScene. If set before, hot-reloading fails.
-		#[cfg(feature = "client")]
-		app.add_systems(PostUpdate, Self::set_image_samplers);
-	}
-}
 
 /// The main configuration structure of bevy_trenchbroom.
 #[derive(Debug, Clone, SmartDefault, DefaultBuilder)]
@@ -54,14 +47,14 @@ pub struct TrenchBroomConfig {
 	/// By default, the Bevy logo is used.
 	#[default(Some(include_bytes!("default_icon.png").into()))]
 	pub icon: Option<Cow<'static, [u8]>>,
-	/// Supported map file formats. Currently, only the loading of [`Valve`](MapFileFormat::Valve) is supported.
+	/// Supported map file formats. [`Quake2Valve`](MapFileFormat::Quake2Valve) is the one supported with the most features, so it is the default.
 	///
-	/// (Default: [`MapFileFormat::Valve`])
-	#[default(vec![MapFileFormat::Valve])]
+	/// (Default: [`MapFileFormat::Quake2Valve`])
+	#[default(vec![MapFileFormat::Quake2Valve])]
 	#[builder(into)]
 	pub file_formats: Vec<MapFileFormat>,
 	/// The format for asset packages. If you are just using loose files, this probably doesn't matter to you, and you can leave it defaulted.
-	#[builder(skip)] // bevy_trenchbroom currently *only* supports loose files
+	#[builder(skip)] // seismon-bsp currently *only* supports loose files
 	pub package_format: AssetPackageFormat,
 
 	/// The root directory to look for textures in the [`assets_path`](Self::assets_path). (Default: "textures")
@@ -73,26 +66,23 @@ pub struct TrenchBroomConfig {
 	/// The supported extensions of your texture files. This is also used for material loading as a fallback. (Default: ["png"])
 	///
 	/// Each one of these adds a filesystem call to check if the file exists when loading loose textures, so try to keep this to what you absolutely need.
-	#[default(["png".s()].into())]
+	#[default(["png".to_string()].into())]
 	#[builder(into)]
 	pub texture_extensions: Vec<String>,
-	/// The palette file path and data used for WADs. The path roots from your [`AssetServer`]'s assets folder.
+	/// For BSPs, the palette file path and data used for WADs. The path roots from your [`AssetServer`]'s assets folder.
 	///
 	/// For the default quake palette (what you most likely want to use), there is a [free download on the Quake wiki](https://quakewiki.org/wiki/File:quake_palette.zip),
 	/// and a copy distributed by `qbsp` in the form of [`QUAKE_PALETTE`].
 	///
+	/// If [`None`], [`QUAKE_PALETTE`] is used, and no palette is written to the TrenchBroom game config.
+	///
 	/// If TrenchBroom can't find this palette file, all WAD textures will be black. If `bevy_trenchbroom` can't find the file, it will default to [`QUAKE_PALETTE`].
 	///
-	/// (Default: "palette.lmp")
+	/// (Default: None)
 	#[cfg(feature = "bsp")]
 	#[builder(into)]
-	#[default("palette.lmp".into())]
-	pub texture_pallette: PathBuf,
-	/// For BSPs.
-	#[cfg(not(feature = "bsp"))]
-	#[builder(into)]
-	#[default("palette.lmp".into())]
-	pub texture_pallette: PathBuf,
+	#[default(None)]
+	pub texture_palette: Option<PathBuf>,
 
 	/// Patterns to match to exclude certain texture files from showing up in-editor. (Default: [`TrenchBroomConfig::default_texture_exclusions`]).
 	#[builder(into)]
@@ -104,7 +94,7 @@ pub struct TrenchBroomConfig {
 	#[builder(into)]
 	pub entity_default_color: Vec4,
 	/// An expression to evaluate how big entities' models are. Any instances of the string "%%scale%%" will be replaced wit with this config's scale. (Default: `{{ scale == undefined -> %%scale%%, scale }}``)
-	#[default(Some("{{ scale == undefined -> %%scale%%, scale }}".s()))]
+	#[default(Some("{{ scale == undefined -> %%scale%%, scale }}".to_string()))]
 	#[builder(into)]
 	pub entity_scale_expression: Option<String>,
 	/// Whether to set property defaults into an entity on creation, or leave them to use the default value that is defined in entity definitions. It is not recommended to use this.
@@ -118,15 +108,17 @@ pub struct TrenchBroomConfig {
 	#[builder(into)]
 	pub face_tags: Vec<TrenchBroomTag>,
 
-	/// Game-defined flags per face.
+	/// Game-defined flags per face. When using BSPs, this is also used by the compiler.
 	///
-	/// TODO: Currently, these do not save in the map file, or are able to be loaded, as it requires [MapFileFormat::Quake2] or higher, which isn't supported yet.
+	/// These require [MapFileFormat::Quake2] or higher. Quake2 is the default format.
+	#[cfg_attr(feature = "bsp", default(Self::default_quake2_surface_flags()))]
 	#[builder(into)]
 	pub surface_flags: Vec<BitFlag>,
-	/// Game-defined flags per face.
+	/// Game-defined flags per face. When using BSPs, this is also used by the compiler.
 	/// According to [TrenchBroom docs](https://trenchbroom.github.io/manual/latest/#game_configuration_files), unlike [`Self::surface_flags`], this is "generally affecting the behavior of the brush containing the face".
 	///
-	/// TODO: Currently, these do not save in the map file, or are able to be loaded, as it requires [MapFileFormat::Quake2] or higher, which isn't supported yet.
+	/// These require [MapFileFormat::Quake2] or higher. Quake2 is the default format.
+	#[cfg_attr(feature = "bsp", default(Self::default_quake2_content_flags()))]
 	#[builder(into)]
 	pub content_flags: Vec<BitFlag>,
 
@@ -139,6 +131,9 @@ pub struct TrenchBroomConfig {
 	/// NOTE: This bounding box is in TrenchBroom space (Z up).
 	pub soft_map_bounds: Option<[Vec3; 2]>,
 
+	#[builder(skip)]
+	pub asset_manifest: Option<Manifest>,
+
 	/// The file extension used when loading [`GenericMaterial`]s.
 	///
 	/// With the default loose texture loader, if a file with this asset doesn't exist,
@@ -148,9 +143,12 @@ pub struct TrenchBroomConfig {
 	/// Each one of these adds a filesystem call to check if the file exists when loading loose textures, so try to keep this to what you absolutely need.
 	///
 	/// (Default: "toml" because the default material deserializer is toml)
-	#[default(["toml".s()].into())]
+	#[default(["toml".to_string()].into())]
 	#[builder(into)]
 	pub generic_material_extensions: Vec<String>,
+
+	/// Specifies the settings to use when loading materials from images.
+	pub image_material_loader: SimpleGenericMaterialLoader,
 
 	/// If `Some`, sets the lightmap exposure on any `StandardMaterial` loaded. (Default: Some(10,000))
 	#[cfg(all(feature = "client", feature = "bsp"))]
@@ -159,15 +157,6 @@ pub struct TrenchBroomConfig {
 	#[cfg(all(feature = "client", feature = "bsp"))]
 	#[default(500.)]
 	pub default_irradiance_volume_intensity: f32,
-	/// Multipliers to the colors of BSP loaded irradiance volumes depending on direction.
-	///
-	/// This is because light-grid-loaded irradiance volumes don't have any directionality.
-	/// This fakes it, making objects within look a little nicer.
-	///
-	/// (Default: [`IrradianceVolumeMultipliers::SLIGHT_SHADOW`])
-	#[cfg(all(feature = "client", feature = "bsp"))]
-	#[default(IrradianceVolumeMultipliers::SLIGHT_SHADOW)]
-	pub irradiance_volume_multipliers: IrradianceVolumeMultipliers,
 
 	/// Whether to ignore map entity spawning errors for not having an entity definition for the map entity in question's classname. (Default: false)
 	pub suppress_invalid_entity_definitions: bool,
@@ -202,6 +191,14 @@ pub struct TrenchBroomConfig {
 	#[default(Some(default))]
 	pub embedded_quake_sky_material: Option<fn() -> QuakeSkyMaterial>,
 
+	/// Fragment shader for embedded sky materials, see [`QuakeSkyMaterial::fragment_shader`] for what it has to provide.
+	///
+	/// `None` keeps whatever [`embedded_quake_sky_material`](Self::embedded_quake_sky_material) returns, which is the built-in shader unless it says otherwise.
+	///
+	/// (Default: `None`)
+	#[cfg(all(feature = "client", feature = "bsp"))]
+	pub embedded_quake_sky_shader: Option<AssetPath<'static>>,
+
 	/// If [`Some`], embedded textures with names that start with `*` will use [`LiquidMaterial`](crate::special_textures::LiquidMaterial), and will abide by the `water_alpha` worldspawn key.
 	///
 	/// (Default: `Some(QuakeSkyMaterial::default)`)
@@ -217,7 +214,7 @@ pub struct TrenchBroomConfig {
 	pub embedded_texture_cutouts: bool,
 
 	/// Set of textures to skip meshes of on map load. (Default: `["clip", "skip", "__TB_empty"]`)
-	#[default(["clip".s(), "skip".s(), "__TB_empty".s()].into())]
+	#[default(["clip".to_string(), "skip".to_string(), "__TB_empty".to_string()].into())]
 	#[builder(into)]
 	pub auto_remove_textures: HashSet<String>,
 
@@ -226,7 +223,7 @@ pub struct TrenchBroomConfig {
 	/// This allows, for example, your `func_rotate` entity to easily rotate around a specific point.
 	///
 	/// (Default: `["origin"]`)
-	#[default(["origin".s()].into())]
+	#[default(["origin".to_string()].into())]
 	#[builder(into)]
 	pub origin_textures: HashSet<String>,
 
@@ -245,20 +242,25 @@ pub struct TrenchBroomConfig {
 	#[cfg(feature = "bsp")]
 	pub bsp_parse_settings: BspParseSettings,
 
-	/// Entity spawners that get run on every single entity (after the regular spawners), regardless of classname. (Default: [`TrenchBroomConfig::default_global_spawner`])
+	/// Entity spawners that get run on every single entity before the regular spawners, regardless of classname. (Default: [`TrenchBroomConfig::default_pre_scene_spawn_hook`])
 	#[builder(skip)]
-	#[default(Hook(Arc::new(Self::default_global_spawner)))]
-	pub global_spawner: Hook<SpawnFn>,
+	#[default(Hook(Arc::new(Self::default_pre_scene_spawn_hook)))]
+	pub pre_scene_spawn_hook: Hook<SpawnFn>,
 
-	/// Spawn hooks to run on solid classes unless overridden.
-	#[default(SpawnHooks::new)]
-	pub default_solid_spawn_hooks: fn() -> SpawnHooks,
-	/// Spawn hooks to run on point classes unless overridden.
-	#[default(SpawnHooks::new)]
-	pub default_point_spawn_hooks: fn() -> SpawnHooks,
-	/// Spawn hooks to run on base classes unless overridden.
-	#[default(SpawnHooks::new)]
-	pub default_base_spawn_hooks: fn() -> SpawnHooks,
+	/// Entity spawners that get run on every single entity after the regular spawners, regardless of classname. (Default: [`TrenchBroomConfig::default_pre_scene_spawn_hook`])
+	#[builder(skip)]
+	#[default(Hook(Arc::new(Self::default_post_scene_spawn_hook)))]
+	pub post_scene_spawn_hook: Hook<SpawnFn>,
+
+	/// Scene hooks to run on solid classes unless overridden.
+	#[default(SceneHooks::new)]
+	pub default_solid_scene_hooks: fn() -> SceneHooks,
+	/// Scene hooks to run on point classes unless overridden.
+	#[default(SceneHooks::new)]
+	pub default_point_scene_hooks: fn() -> SceneHooks,
+	/// Scene hooks to run on base classes unless overridden.
+	#[default(SceneHooks::new)]
+	pub default_base_scene_hooks: fn() -> SceneHooks,
 
 	/// Whether to apply the translation and rotation fields regardless of having [`Transform`] as a base class.
 	/// Adds convenance and removes a foot-gun, but is less flexible, hence why it is disableable.
@@ -269,11 +271,14 @@ pub struct TrenchBroomConfig {
 	#[default(true)]
 	pub global_transform_application: bool,
 
-	/// The image sampler used with textures loaded from maps.
-	/// Use [`Self::linear_filtering`] to easily switch to smooth texture interpolation.
-	/// (Default: [`Self::default_texture_sampler`] (repeating nearest neighbor))
-	#[default(Self::default_texture_sampler())]
-	pub texture_sampler: ImageSampler,
+	/// As of writing, the `targetname`, `target`, and `killtarget` properties are shown on every entity in TrenchBroom without any `target_source` or `target_destination` properties.
+	/// When this setting is enabled, the [`Targetable`], [`Target`], and [`KillTarget`] components are automatically inserted on entities which define these properties, regardless of having them as a base class.
+	///
+	/// The code checks if the entity has any `target_source` or `target_destination` properties defined, so it should only insert components if those properties appear visually in-editor.
+	///
+	/// (Default: `true`)
+	#[default(true)]
+	pub global_target_application: bool,
 
 	/// If `true`, lightmaps spawned from BSPs will use bicubic filtering. (Default: `false`)
 	///

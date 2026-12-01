@@ -3,22 +3,21 @@ pub mod lighting;
 pub mod loader;
 
 use brush::{BrushPlane, ConvexHull};
-use class::ErasedQuakeClass;
 use config::{EmbeddedTextureLoadView, TextureLoadView};
-use geometry::{Brushes, MapGeometryTexture};
+use geometry::MapGeometryTexture;
 #[cfg(feature = "client")]
 use lighting::AnimatedLighting;
 use loader::BspLoader;
-use qmap::{QuakeMapEntities, QuakeMapEntity};
+use qmap::QuakeMapEntities;
 
-use crate::{util::BevyTrenchbroomCoordinateConversions, *};
+use crate::{geometry::BrushesAsset, *};
 
 pub struct BspPlugin;
 impl Plugin for BspPlugin {
 	fn build(&self, app: &mut App) {
 		#[rustfmt::skip]
 		app
-			.init_asset::<BspBrushesAsset>()
+			.init_asset::<BrushHullsAsset>()
 			.init_asset::<Bsp>()
 			.init_asset_loader::<BspLoader>()
 		;
@@ -36,44 +35,63 @@ pub static TEXTURE_PREFIX: &str = "Texture_";
 /// Quake level loaded from a `.bsp` file.
 #[derive(Asset, Reflect, Debug)]
 pub struct Bsp {
-	/// The main scene of everything put together.
-	pub scene: Handle<Scene>,
 	pub embedded_textures: HashMap<String, BspEmbeddedTexture>,
 	#[cfg(feature = "client")]
 	pub lightmap: Option<Handle<AnimatedLighting>>,
+	/// Irradiance volumes loaded from the BSP's light grids. Their light probes are spawned in model 0 (worldspawn).
 	#[cfg(feature = "client")]
-	pub irradiance_volume: Option<Handle<AnimatedLighting>>,
+	pub irradiance_volumes: Vec<Handle<AnimatedLighting>>,
 	/// Models for brush entities (world geometry).
-	pub models: Vec<BspModel>,
+	pub raw_models: Vec<BspModel>,
+	pub models: Vec<Handle<WorldAsset>>,
 	/// The source data this BSP's assets was created from.
-	pub data: BspData,
+	pub data: Arc<BspData>,
 	/// The entities parsed from the map that was used to construct the scene.
 	pub entities: QuakeMapEntities,
+	/// The transform to apply to the models to convert them to Bevy's coordinate system.
+	///
+	/// Models (including brushes and irradiance volume light probes) are in TrenchBroom/Quake space, so should be spawned under an entity with this transform.
+	/// Irradiance volume directions are baked assuming this rotation, as Bevy samples them using world-space normals.
+	pub transform: Transform,
+}
+
+/// One individual mesh of a [`BspModel`].
+#[derive(Reflect, Debug)]
+pub struct BspMesh {
+	pub name: String,
+	pub mesh: Handle<Mesh>,
+	pub material: Handle<GenericMaterial>,
+	#[cfg(feature = "client")]
+	pub lightmap: Option<Handle<AnimatedLighting>>,
 }
 
 /// Geometry and brushes of a `SolidClass` entity.
 #[derive(Reflect, Debug)]
 pub struct BspModel {
 	/// Maps texture names to mesh handles.
-	pub meshes: Vec<(String, Handle<Mesh>)>,
+	pub meshes: Vec<BspMesh>,
 
-	/// If the BSP contains the `BRUSHLIST` BSPX lump, this will be [`Some`] containing a handle to the brushes for this model.
-	pub brushes: Option<Handle<BspBrushesAsset>>,
+	/// If the BSP contains the `BRUSHLIST` BSPX lump, or supports built-in brushes, this will be [`Some`] containing a handle to the brushes for this model.
+	pub brushes: Option<GenericBrushListHandle>,
 }
 
-/// Wrapper for a `Vec<`[`BspBrush`]`>` in an asset so that it can be easily referenced from other places without referencing the [`Bsp`] (such as in the [`Bsp`]'s scene).
+/// Wrapper for a `Vec<`[`BrushHull`]`>` in an asset so that it can be easily referenced from other places without referencing the [`Bsp`] (such as in the [`Bsp`]'s scene).
 #[derive(Asset, Reflect, Debug, Clone, Default)]
-pub struct BspBrushesAsset {
-	pub brushes: Vec<BspBrush>,
+pub struct BrushHullsAsset(pub Vec<BrushHull>);
+
+#[derive(Reflect, Debug)]
+pub enum GenericBrushListHandle {
+	Hulls(Handle<BrushHullsAsset>),
+	Brushes(Handle<BrushesAsset>),
 }
 
 /// Like a [`Brush`](crate::brush::Brush), but only contains the hull geometry, no texture information.
 #[derive(Reflect, Debug, Clone, Default)]
-pub struct BspBrush {
+pub struct BrushHull {
 	pub planes: Vec<BrushPlane>,
 }
 
-impl ConvexHull for BspBrush {
+impl ConvexHull for BrushHull {
 	#[inline]
 	fn plane_count(&self) -> usize {
 		self.planes.len()
@@ -90,19 +108,4 @@ impl ConvexHull for BspBrush {
 pub struct BspEmbeddedTexture {
 	pub image: Handle<Image>,
 	pub material: Handle<GenericMaterial>,
-}
-
-fn get_model_idx(map_entity: &QuakeMapEntity, class: &ErasedQuakeClass) -> Option<usize> {
-	// Worldspawn always has model 0
-	if class.info.name == "worldspawn" {
-		return Some(0);
-	}
-
-	let model_property = map_entity.get::<String>("model").ok()?;
-	let model_property_trimmed = model_property.trim_start_matches('*');
-	// If there wasn't a * at the start, this is invalid
-	if model_property_trimmed == model_property {
-		return None;
-	}
-	model_property_trimmed.parse::<usize>().ok()
 }

@@ -2,17 +2,11 @@
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::needless_doctest_main)]
-
-#[cfg(all(feature = "rapier", feature = "avian"))]
-compile_error!("can only have one collider backend enabled");
+use parking_lot::RwLock;
+use std::sync::Arc;
 
 // For proc macros to be able to use the `bevy_trenchbroom` path.
 extern crate self as bevy_trenchbroom;
-
-pub mod manual {
-	// This module is dedicated to storing the Manual for use with doc tests and to be viewable on docs.rs.
-	#![doc = include_str!("../Manual.md")]
-}
 
 pub mod brush;
 #[cfg(feature = "bsp")]
@@ -20,9 +14,13 @@ pub mod bsp;
 pub mod class;
 pub mod config;
 pub mod fgd;
+#[cfg(feature = "client")]
+pub mod fix_default_sampler;
 pub mod geometry;
-#[cfg(any(feature = "rapier", feature = "avian"))]
+#[cfg(feature = "physics-integration")]
 pub mod physics;
+#[cfg(any(feature = "avian_f32", feature = "avian_f64"))]
+pub mod physics_avian;
 pub mod prelude;
 pub mod qmap;
 #[cfg(feature = "client")]
@@ -37,6 +35,9 @@ pub(crate) use prelude::*;
 pub use anyhow;
 pub use bevy_materialize;
 
+#[cfg(feature = "client")]
+use crate::util::{DEFAULT_MISSING_TEXTURE_SIZE, create_missing_texture};
+
 /// Contains all the plugins that makes up bevy_trenchbroom. Most of these you don't want to get rid of or change, but there are a few exceptions.
 /// - If you want to change the [`LightingWorkflow`](class::builtin::LightingWorkflow) you're using, set [`LightingClassesPlugin`](class::builtin::LightingClassesPlugin).
 /// - [`WriteTrenchBroomConfigOnStartPlugin`](config::WriteTrenchBroomConfigOnStartPlugin) writes the [`TrenchBroomConfig`] on startup, disable if you want to write it out a different time.
@@ -48,23 +49,24 @@ impl PluginGroup for TrenchBroomPlugins {
 			.add(CorePlugin(self.0))
 			.add(class::QuakeClassPlugin)
 			.add_group(class::builtin::BasicClassesPlugins)
-			.add(config::ConfigPlugin)
 			.add(qmap::QuakeMapPlugin)
 			.add(geometry::GeometryPlugin)
 			.add(util::UtilPlugin);
 
 		// Have to use let here because "attributes on expressions are experimental"
-		#[cfg(any(feature = "rapier", feature = "avian"))]
-		let builder = builder.add(physics::PhysicsPlugin);
-
 		#[cfg(feature = "client")]
-		let builder = builder.add(special_textures::SpecialTexturesPlugin);
+		let builder = builder
+			.add(special_textures::SpecialTexturesPlugin)
+			.add(fix_default_sampler::RepeatDefaultSamplerPlugin);
 
 		#[cfg(feature = "bsp")]
 		let builder = builder.add(bsp::BspPlugin);
 
 		#[cfg(all(not(target_family = "wasm"), feature = "client"))]
 		let builder = builder.add(config::WriteTrenchBroomConfigOnStartPlugin);
+
+		#[cfg(any(feature = "avian_f32", feature = "avian_f64"))]
+		let builder = builder.add(physics::TrenchBroomPhysicsPlugin::new(physics_avian::AvianPhysicsBackend));
 
 		builder
 	}
@@ -87,8 +89,10 @@ impl Plugin for CorePlugin {
 			app.add_systems(Update, Self::set_lightmap_exposure);
 		}
 
+		let asset_server = app.world().resource::<AssetServer>();
+
 		// I'd rather not clone here, but i only have a reference to self
-		app.insert_resource(TrenchBroomServer::new(config.clone()));
+		app.insert_resource(TrenchBroomServer::new(config.clone(), asset_server));
 	}
 }
 impl CorePlugin {
@@ -103,7 +107,7 @@ impl CorePlugin {
 		for event in asset_events.read() {
 			let AssetEvent::Added { id } = event else { continue };
 			// Sometimes this is called even when the asset doesn't exist?? TODO
-			let Some(material) = standard_materials.get_mut(*id) else { continue };
+			let Some(mut material) = standard_materials.get_mut(*id) else { continue };
 
 			material.lightmap_exposure = exposure;
 		}
@@ -116,9 +120,20 @@ pub struct TrenchBroomServer {
 	data: Arc<TrenchBroomServerData>,
 }
 impl TrenchBroomServer {
-	pub fn new(config: TrenchBroomConfig) -> Self {
+	pub fn new(config: TrenchBroomConfig, asset_server: &AssetServer) -> Self {
 		Self {
-			data: Arc::new(TrenchBroomServerData { config }),
+			data: Arc::new(TrenchBroomServerData {
+				config,
+				#[cfg(feature = "client")]
+				missing_material: RwLock::new(asset_server.add(GenericMaterial::new(asset_server.add(StandardMaterial {
+					base_color_texture: Some(asset_server.add(create_missing_texture())),
+					// Instead of scaling UVs in the mesh, we scale down the missing texture itself.
+					uv_transform: Affine2::from_scale(1. / Vec2::splat(DEFAULT_MISSING_TEXTURE_SIZE as f32)),
+					..default()
+				})))),
+				#[cfg(not(feature = "client"))]
+				missing_material: RwLock::new(asset_server.add(GenericMaterial::default())),
+			}),
 		}
 	}
 }
@@ -131,4 +146,6 @@ impl std::ops::Deref for TrenchBroomServer {
 #[derive(Debug)]
 pub struct TrenchBroomServerData {
 	pub config: TrenchBroomConfig,
+	/// The material used when a texture can't be found when loading a map.
+	pub missing_material: RwLock<Handle<GenericMaterial>>,
 }

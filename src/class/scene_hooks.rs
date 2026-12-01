@@ -10,10 +10,10 @@ pub const DEFAULT_NORMAL_SMOOTH_THRESHOLD: f32 = std::f32::consts::FRAC_PI_4;
 
 /// Functions that occur during the spawning of an [`QuakeClass`] entity into a scene world.
 #[derive(Default)]
-pub struct SpawnHooks {
+pub struct SceneHooks {
 	pub hooks: Vec<Box<SpawnFnOnce>>,
 }
-impl SpawnHooks {
+impl SceneHooks {
 	pub fn new() -> Self {
 		Self::default()
 	}
@@ -161,15 +161,15 @@ impl SpawnHooks {
 	}
 
 	/// Inserts trimesh colliders on each mesh of this entity. This means that brushes will be hollow. Not recommended to use on physics objects.
-	#[cfg(any(feature = "rapier", feature = "avian"))]
+	#[cfg(feature = "physics-integration")]
 	pub fn trimesh_collider(self) -> Self {
 		self.meshes_with(crate::physics::TrimeshCollision)
 	}
 
 	/// Inserts a compound collider of every brush in this entity into said entity. Brushes will be fully solid.
 	///
-	/// NOTE: If you're using BSPs, use the `-wrbrushesonly` command-line argument for `qbsp`, otherwise no brushes will be inserted into the BSP, and no collision will be built!
-	#[cfg(any(feature = "rapier", feature = "avian"))]
+	/// NOTE: If you're using Q1 BSPs, use the `-wrbrushesonly` command-line argument for `qbsp`, otherwise no brushes will be inserted into the BSP, and no collision will be built!
+	#[cfg(feature = "physics-integration")]
 	pub fn convex_collider(self) -> Self {
 		self.with(crate::physics::ConvexCollision)
 	}
@@ -210,7 +210,7 @@ impl SpawnHooks {
 
 			let model_handle = view.load_context.load(model_path);
 
-			view.world.entity_mut(view.entity).insert(SceneRoot(model_handle));
+			view.world.entity_mut(view.entity).insert(WorldAssetRoot(model_handle));
 			Ok(())
 		})
 	}
@@ -228,7 +228,7 @@ impl SpawnHooks {
 	/// #[point_class(
 	///     model("models/mushroom.glb"),
 	///     size(-4 -4 0, 4 4 16),
-	///     hooks(SpawnHooks::new().spawn_class_gltf::<Self>()),
+	///     hooks(SceneHooks::new().spawn_class_gltf::<Self>()),
 	/// )]
 	/// pub struct Mushroom;
 	/// ```
@@ -236,7 +236,7 @@ impl SpawnHooks {
 		self.spawn_class_model_internal::<T>(Some("Scene0"))
 	}
 
-	/// Spawn hook that simply loads the path specified in the model, adding it to the map's asset dependencies.
+	/// Scene hook that simply loads the path specified in the model, adding it to the map's asset dependencies.
 	///
 	/// TODO: This currently only works for simple paths (e.g. `#[model("path/to/model")]`), more advanced uses of the `model` property won't work.
 	///
@@ -246,7 +246,7 @@ impl SpawnHooks {
 	/// # use bevy_trenchbroom::prelude::*;
 	/// #[point_class(
 	///     model("models/torch.glb"),
-	///     hooks(SpawnHooks::new().preload_model::<Self>()),
+	///     hooks(SceneHooks::new().preload_model::<Self>()),
 	/// )]
 	/// pub struct Torch;
 	/// ```
@@ -256,7 +256,7 @@ impl SpawnHooks {
 				anyhow::bail!("`spawn_class_model` called but `model` property missing/invalid!");
 			};
 
-			let handle = view.load_context.loader().with_unknown_type().load(model_path);
+			let handle = view.load_context.load_builder().load_untyped(model_path);
 			view.preload_asset(handle.untyped());
 			Ok(())
 		})
@@ -285,19 +285,21 @@ mod tests {
 	#[allow(unused)]
 	use super::*;
 
+	use bevy_trenchbroom_macros::*;
+
 	#[test]
 	#[ignore]
 	#[cfg(feature = "client")]
 	fn preloading() {
 		use crate::{
-			geometry::BrushList,
+			geometry::BrushesAsset,
 			qmap::{QuakeMap, loader::QuakeMapLoader},
 		};
-		use bevy::{gltf::GltfPlugin, log::LogPlugin, mesh::MeshPlugin, scene::ScenePlugin};
+		use bevy::{gltf::GltfPlugin, log::LogPlugin, mesh::MeshPlugin, world_serialization::WorldSerializationPlugin};
 
 		#[point_class(
 			model("models/mushroom.glb"),
-			hooks(SpawnHooks::new().preload_model::<Self>()),
+			hooks(SceneHooks::new().preload_model::<Self>()),
 		)]
 		#[component(on_add = Self::on_add)]
 		pub struct Mushroom;
@@ -307,7 +309,7 @@ mod tests {
 				// Loads the scene after adding to the main world.
 				let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(Self::CLASS_INFO.model_path().unwrap()));
 
-				world.commands().entity(ctx.entity).insert(SceneRoot(handle));
+				world.commands().entity(ctx.entity).insert(WorldAssetRoot(handle));
 			}
 		}
 
@@ -317,18 +319,16 @@ mod tests {
 				MinimalPlugins,
 				AssetPlugin::default(),
 				LogPlugin::default(),
-				ScenePlugin,
+				WorldSerializationPlugin,
 				TransformPlugin,
 				MeshPlugin,
 				MaterializePlugin::new(TomlMaterialDeserializer),
 				GltfPlugin::default(),
 				ImagePlugin::default(),
-			))
-			.insert_resource(TrenchBroomServer::new(
-				TrenchBroomConfig::default().suppress_invalid_entity_definitions(true),
+				CorePlugin(TrenchBroomConfig::default().suppress_invalid_entity_definitions(true)),
 			))
 			.init_asset::<Image>()
-			.init_asset::<BrushList>()
+			.init_asset::<BrushesAsset>()
 			.init_asset::<StandardMaterial>()
 			.init_asset::<QuakeMap>()
 			.init_asset_loader::<QuakeMapLoader>()
@@ -341,18 +341,24 @@ mod tests {
 			.run();
 
 		#[derive(Resource)]
-		struct MapScene(Handle<Scene>);
+		struct MapScene(Handle<WorldAsset>);
 
 		fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-			let handle = smol::block_on(async { asset_server.load_untyped_async("maps/example.map#Scene").await.expect("Asset error") });
+			let handle = smol::block_on(async {
+				asset_server
+					.load_builder()
+					.load_untyped_async("maps/example.map#Scene")
+					.await
+					.expect("Asset error")
+			});
 
-			// This is set back so that the Scene can be put in Assets<Scene>, otherwise validate_scene will fail with it.
-			commands.insert_resource(MapScene(handle.try_typed::<Scene>().unwrap()));
+			// This is set back so that the Scene can be put in Assets<WorldAsset>, otherwise validate_scene will fail with it.
+			commands.insert_resource(MapScene(handle.try_typed::<WorldAsset>().unwrap()));
 		}
 
 		fn spawn_scene(mut commands: Commands, scene: Res<MapScene>, mut init: Local<bool>) {
 			if !*init {
-				commands.spawn(SceneRoot(scene.0.clone()));
+				commands.spawn(WorldAssetRoot(scene.0.clone()));
 				*init = true;
 			}
 		}
@@ -366,13 +372,13 @@ mod tests {
 			}
 		}
 
-		fn validate_mesh(trigger: On<Add, Mesh3d>, mesh_query: Query<&Mesh3d>, asset_server: Res<AssetServer>) {
+		fn validate_mesh(trigger: On<Add<Mesh3d>>, mesh_query: Query<&Mesh3d>, asset_server: Res<AssetServer>) {
 			let handle = &mesh_query.get(trigger.event_target()).unwrap().0;
 			validate_asset(handle, &asset_server, "Mesh");
 		}
 
 		fn validate_material(
-			trigger: On<Add, MeshMaterial3d<StandardMaterial>>,
+			trigger: On<Add<MeshMaterial3d<StandardMaterial>>>,
 			material_query: Query<&MeshMaterial3d<StandardMaterial>>,
 			asset_server: Res<AssetServer>,
 		) {
@@ -380,7 +386,7 @@ mod tests {
 			validate_asset(handle, &asset_server, "Material");
 		}
 
-		fn validate_scene(trigger: On<Add, SceneRoot>, scene_query: Query<&SceneRoot>, asset_server: Res<AssetServer>) {
+		fn validate_scene(trigger: On<Add<WorldAssetRoot>>, scene_query: Query<&WorldAssetRoot>, asset_server: Res<AssetServer>) {
 			let handle = &scene_query.get(trigger.event_target()).unwrap().0;
 			validate_asset(handle, &asset_server, "Scene");
 		}

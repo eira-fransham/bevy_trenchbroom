@@ -2,6 +2,7 @@ use bevy::{
 	asset::embedded_asset,
 	pbr::{ExtendedMaterial, MaterialExtension},
 	render::render_resource::AsBindGroup,
+	shader::Shader,
 };
 #[cfg(feature = "bsp")]
 use bevy::{
@@ -14,6 +15,11 @@ use bevy_materialize::animation::{GenericMaterialAnimationState, ImagesAnimation
 use bsp::TEXTURE_PREFIX;
 #[cfg(feature = "bsp")]
 use config::EmbeddedTextureLoadView;
+#[cfg(feature = "bsp")]
+use qbsp::data::texture::EmbeddedTextureName;
+use std::f32::consts::PI;
+#[cfg(feature = "bsp")]
+use std::{str::FromStr, time::Duration};
 use wgpu_types::Face;
 
 use crate::*;
@@ -21,13 +27,15 @@ use crate::*;
 pub struct SpecialTexturesPlugin;
 impl Plugin for SpecialTexturesPlugin {
 	fn build(&self, app: &mut App) {
-		embedded_asset!(app, "liquid.wgsl");
-		embedded_asset!(app, "quake_sky.wgsl");
+		embedded_asset!(app, "liquid.wesl");
+		embedded_asset!(app, "quake_sky.wesl");
 
 		#[rustfmt::skip]
 		app
 			.add_plugins(MaterialPlugin::<LiquidMaterial>::default())
 			.add_plugins(MaterialPlugin::<QuakeSkyMaterial>::default())
+			.register_extended_generic_material::<StandardMaterial, LiquidMaterialExt>("LiquidMaterial")
+			.register_generic_material::<QuakeSkyMaterial>()
 		;
 	}
 }
@@ -37,12 +45,13 @@ impl Plugin for SpecialTexturesPlugin {
 pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &StandardMaterial) -> Option<GenericMaterial> {
 	// We save a teeny tiny bit of time by only cloning if we need to :)
 	let mut material = material.clone();
-	if let Some(exposure) = view.tb_config.lightmap_exposure {
+	if let Some(exposure) = view.tb_config().lightmap_exposure {
 		material.lightmap_exposure = exposure;
 	}
 
-	if let Some(default_fn) = view.tb_config.embedded_liquid_material
-		&& view.name.starts_with('*')
+	if let Some(default_fn) = view.tb_config().embedded_liquid_material
+		&& let Some(liquid_prefix) = view.bsp_format.liquid_prefix()
+		&& view.name.starts_with(liquid_prefix)
 	{
 		let water_alpha: f32 = view
 			.entities
@@ -65,7 +74,7 @@ pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &Stand
 			properties: default(),
 		});
 	}
-	if let Some(default_fn) = view.tb_config.embedded_quake_sky_material
+	if let Some(default_fn) = view.tb_config().embedded_quake_sky_material
 		&& view.name.starts_with("sky")
 	{
 		// We need to separate the sky into the 2 foreground and background images here because otherwise we will get weird wrapping when linear filtering is on.
@@ -91,7 +100,7 @@ pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &Stand
 				}
 			}
 
-			let mut image = Image::new(
+			Image::new(
 				Extent3d {
 					width: view.image.width() / 2,
 					height: view.image.height(),
@@ -100,12 +109,8 @@ pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &Stand
 				TextureDimension::D2,
 				data,
 				view.image.texture_descriptor.format,
-				view.tb_config.bsp_textures_asset_usages,
-			);
-
-			image.sampler = view.tb_config.texture_sampler.clone();
-
-			image
+				view.tb_config().bsp_textures_asset_usages,
+			)
 		}
 
 		let fg = separate_sky_image(view, 0..view.image.width() / 2, true);
@@ -120,14 +125,19 @@ pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &Stand
 			.load_context
 			.add_labeled_asset(format!("BG_{TEXTURE_PREFIX}{}", view.name), bg);
 
-		let handle = view.add_material(QuakeSkyMaterial { fg, bg, ..default_fn() });
+		let mut sky_material = QuakeSkyMaterial { fg, bg, ..default_fn() };
+		if let Some(path) = &view.tb_config().embedded_quake_sky_shader {
+			sky_material.fragment_shader = Some(view.parent_view.load_context.load(path.clone()));
+		}
+
+		let handle = view.add_material(sky_material);
 
 		return Some(GenericMaterial {
 			handle: handle.into(),
 			properties: default(),
 		});
 	}
-	if let Some(fps) = view.tb_config.embedded_texture_animation_fps
+	if let Some(fps) = view.tb_config().embedded_texture_animation_fps
 		&& view.name.starts_with('+')
 	{
 		let embedded_textures = view.embedded_textures?;
@@ -140,7 +150,9 @@ pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &Stand
 
 		let mut frames = Vec::new();
 		let mut frame_num = 0;
-		while let Some((_, frame_handle)) = embedded_textures.get(format!("+{frame_num}{name_content}").as_str()) {
+		while let Ok(frame_name) = EmbeddedTextureName::from_str(&format!("+{frame_num}{name_content}"))
+			&& let Some((_, frame_handle)) = embedded_textures.get(frame_name.as_str())
+		{
 			frames.push(frame_handle.clone());
 			frame_num += 1;
 		}
@@ -155,7 +167,7 @@ pub fn load_special_texture(view: &mut EmbeddedTextureLoadView, material: &Stand
 				next: None,
 				images: Some(ImagesAnimation {
 					fps,
-					fields: [("base_color_texture".s(), frames)].into_iter().collect(),
+					fields: [("base_color_texture".to_string(), frames)].into_iter().collect(),
 					state: GenericMaterialAnimationState {
 						current_frame: texture_frame_idx.wrapping_sub(1) as usize,
 						next_frame_time: Duration::default(),
@@ -184,7 +196,7 @@ pub struct LiquidMaterialExt {
 }
 impl MaterialExtension for LiquidMaterialExt {
 	fn fragment_shader() -> bevy::shader::ShaderRef {
-		"embedded://bevy_trenchbroom/liquid.wgsl".into()
+		"embedded://bevy_trenchbroom/liquid.wesl".into()
 	}
 }
 
@@ -224,14 +236,25 @@ pub struct QuakeSkyMaterial {
 	#[reflect(ignore, clone)]
 	#[default(Some(Face::Back))]
 	pub cull_mode: Option<Face>,
+
+	/// Replaces the built-in fragment shader in the main pass. `None` uses the built-in shader.
+	///
+	/// The replacement needs a `fragment` entry point, and has the same bindings available:
+	/// the scroll, scale and sphere uniforms at binding 0 (laid out as in `quake_sky.wesl`),
+	/// the foreground texture and sampler at bindings 1 and 2, and the background texture and sampler at bindings 3 and 4.
+	///
+	/// For BSP files this is set from [`TrenchBroomConfig::embedded_quake_sky_shader`].
+	#[reflect(ignore, clone)]
+	pub fragment_shader: Option<Handle<Shader>>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct QuakeSkyKey {
 	/// 0 = `None`, 1 = `Some(Front)`, 2 = `Some(Back)`.
 	///
 	/// Yes, this is dumb.
 	cull_mode: u8,
+	fragment_shader: Option<Handle<Shader>>,
 }
 impl From<&QuakeSkyMaterial> for QuakeSkyKey {
 	fn from(value: &QuakeSkyMaterial) -> Self {
@@ -241,6 +264,7 @@ impl From<&QuakeSkyMaterial> for QuakeSkyKey {
 				Some(Face::Front) => 1,
 				Some(Face::Back) => 2,
 			},
+			fragment_shader: value.fragment_shader.clone(),
 		}
 	}
 }
@@ -255,7 +279,7 @@ impl QuakeSkyKey {
 }
 impl Material for QuakeSkyMaterial {
 	fn fragment_shader() -> bevy::shader::ShaderRef {
-		"embedded://bevy_trenchbroom/quake_sky.wgsl".into()
+		"embedded://bevy_trenchbroom/quake_sky.wesl".into()
 	}
 
 	fn alpha_mode(&self) -> AlphaMode {
@@ -273,6 +297,15 @@ impl Material for QuakeSkyMaterial {
 		// This causes some nasty visual errors in some maps.
 		// Why does this fix that? I have no idea !!!!
 		descriptor.primitive.cull_mode = key.bind_group_data.cull_mode();
+
+		// This is also called for the prepass and shadow pipelines, which must keep their own shaders.
+		if let Some(shader) = &key.bind_group_data.fragment_shader
+			&& let Some(fragment) = &mut descriptor.fragment
+			&& !fragment.shader_defs.contains(&"PREPASS_PIPELINE".into())
+		{
+			fragment.shader = shader.clone();
+		}
+
 		Ok(())
 	}
 }

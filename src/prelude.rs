@@ -11,36 +11,30 @@ pub(crate) use bevy::prelude::*;
 pub(crate) use bevy_mesh::Mesh;
 pub(crate) use default_struct_builder::*;
 pub(crate) use itertools::*;
-pub(crate) use nil::prelude::*;
-pub(crate) use nil::std_prelude::*;
 #[cfg(feature = "bsp")]
 pub(crate) use qbsp::prelude::*;
 pub(crate) use serde::*;
+pub(crate) use smart_default::SmartDefault;
 pub(crate) use thiserror::Error;
 
 pub use bevy_materialize::prelude::*;
 #[cfg(feature = "bsp")]
 pub use qbsp::{
 	self, Palette, QUAKE_PALETTE,
-	data::bsp::{BspTexFlags, LightmapStyle},
+	data::{BspTexFlags, LightmapStyle},
 	mesh::lightmap::{ComputeLightmapSettings, LightmapAtlas},
 };
 
 #[cfg(all(feature = "client", feature = "bsp"))]
-pub use crate::bsp::{
-	lighting::{LightingAnimator, LightingAnimators},
-	loader::IrradianceVolumeMultipliers,
-};
+pub use crate::bsp::lighting::{LightingAnimator, LightingAnimators};
 pub use crate::{
 	TrenchBroomPlugins, TrenchBroomServer,
 	class::{
 		QuakeClass, QuakeClassAppExt, ReflectQuakeClass,
-		builtin::{Target, Targetable},
-		spawn_hooks::*,
+		builtin::{KillTarget, Target, Targetable},
+		scene_hooks::*,
 	},
 	config::TrenchBroomConfig,
 	qmap::QuakeMapEntity,
 	util::IsSceneWorld,
 };
-
-pub use bevy_trenchbroom_macros::*;

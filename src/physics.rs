@@ -1,44 +1,25 @@
-use crate::*;
+use crate::{geometry::LocalSpaceBrushes, *};
+use bevy::platform::collections::HashSet;
 use brush::ConvexHull;
 #[cfg(feature = "bsp")]
-use bsp::BspBrushesAsset;
-use geometry::{BrushList, Brushes};
+use bsp::BrushHullsAsset;
+use geometry::{Brushes, BrushesAsset};
 
-#[cfg(feature = "rapier")]
-use bevy_rapier3d::math::Vect as Vector;
-#[cfg(feature = "rapier")]
-use bevy_rapier3d::{parry::shape::SharedShape, prelude::*};
-/// Simplified version of Avian's trait by the same name because as far as i can tell, bevy_rapier3d doesn't support f64.
-#[cfg(feature = "rapier")]
-trait AdjustPrecision: Sized {
-	type Output;
-	fn adjust_precision(self) -> Self::Output;
-}
-#[cfg(feature = "rapier")]
-impl AdjustPrecision for DVec3 {
-	type Output = Vec3;
-	#[inline]
-	fn adjust_precision(self) -> Self::Output {
-		self.as_vec3()
-	}
-}
-#[cfg(feature = "rapier")]
-impl AdjustPrecision for Vec3 {
-	type Output = Self;
-	#[inline]
-	fn adjust_precision(self) -> Self::Output {
-		self
-	}
-}
+/// Generic physics engine interface. This allows you to support your own physics engine, instead of being forced to use Avian.
+pub trait PhysicsBackend: Send + Sync + 'static {
+	type Vector: std::ops::SubAssign + std::ops::Sub<Output = Self::Vector>;
+	const ZERO: Self::Vector;
+	fn vec3(v: Vec3) -> Self::Vector;
+	fn dvec3(v: DVec3) -> Self::Vector;
 
-#[cfg(feature = "avian")]
-use avian3d::{
-	math::{AdjustPrecision, Vector},
-	parry::shape::SharedShape,
-	prelude::*,
-};
+	type Collider: Component;
+	fn cuboid_collider(half_extents: Self::Vector) -> Self::Collider;
+	fn convex_collider(points: Vec<Self::Vector>) -> Option<Self::Collider>;
+	fn trimesh_collider(mesh: &Mesh) -> Option<Self::Collider>;
+	fn compound_collider(colliders: Vec<(Self::Vector, Quat, Self::Collider)>) -> Self::Collider;
 
-// We use component hooks rather than systems to ensure that colliders are available for things like observers.
+	fn insert_static_collider(entity: EntityCommands, collider: Self::Collider);
+}
 
 /// Automatically creates convex colliders for entities with [`Brushes`].
 #[derive(Component, Reflect, Debug, Clone)]
@@ -50,26 +31,26 @@ pub struct ConvexCollision;
 #[reflect(Component)]
 pub struct TrimeshCollision;
 
-enum ConvexPhysicsGeometry {
-	ConvexHull(Vec<Vector>),
-	Cuboid { center: Vector, half_extents: Vector },
+enum ConvexPhysicsGeometry<B: PhysicsBackend> {
+	ConvexHull(Vec<B::Vector>),
+	Cuboid { center: B::Vector, half_extents: B::Vector },
 }
 
 /// Attempts to calculate vertices on the brushes contained within for use in physics, if it can find said brushes.
 ///
 /// If it can't find them (like if the asset isn't loaded), returns [`None`].
-fn calculate_convex_physics_geometry<'l, 'w: 'l>(
+fn calculate_convex_physics_geometry<'l, 'w: 'l, B: PhysicsBackend>(
 	brushes: &Brushes,
-	brush_lists: &'w Assets<BrushList>,
-	#[cfg(feature = "bsp")] bsp_brushes: &'w Assets<BspBrushesAsset>,
-) -> Option<Vec<ConvexPhysicsGeometry>> {
-	fn extract_vertices<T: ConvexHull>(brush: &T) -> ConvexPhysicsGeometry {
+	brush_lists: &'w Assets<BrushesAsset>,
+	#[cfg(feature = "bsp")] bsp_brushes: &'w Assets<BrushHullsAsset>,
+) -> Option<Vec<ConvexPhysicsGeometry<B>>> {
+	fn extract_vertices<B: PhysicsBackend, T: ConvexHull>(brush: &T) -> ConvexPhysicsGeometry<B> {
 		match brush.as_cuboid() {
 			Some((from, to)) => ConvexPhysicsGeometry::Cuboid {
-				center: (0.5 * (from + to)).adjust_precision(),
-				half_extents: (0.5 * (to - from)).adjust_precision(),
+				center: B::dvec3(0.5 * (from + to)),
+				half_extents: B::dvec3(0.5 * (to - from)),
 			},
-			None => ConvexPhysicsGeometry::ConvexHull(brush.calculate_vertices().map(|(position, _)| position.adjust_precision()).collect()),
+			None => ConvexPhysicsGeometry::ConvexHull(brush.calculate_vertices().map(|(position, _)| B::dvec3(position)).collect()),
 		}
 	}
 
@@ -79,12 +60,15 @@ fn calculate_convex_physics_geometry<'l, 'w: 'l>(
 		#[cfg(feature = "bsp")]
 		Brushes::Bsp(handle) => bsp_brushes
 			.get(handle)
-			.map(|brushes_asset| brushes_asset.brushes.iter().map(extract_vertices).collect()),
+			.map(|brushes_asset| brushes_asset.0.iter().map(extract_vertices).collect()),
 	}
 }
 
-pub struct PhysicsPlugin;
-impl Plugin for PhysicsPlugin {
+// Has the `TrenchBroom` prefix because it is meant to be commonly used in user code.
+pub struct TrenchBroomPhysicsPlugin<B: PhysicsBackend> {
+	pub backend: B,
+}
+impl<B: PhysicsBackend> Plugin for TrenchBroomPhysicsPlugin<B> {
 	fn build(&self, app: &mut App) {
 		#[rustfmt::skip]
 		app
@@ -99,25 +83,29 @@ impl Plugin for PhysicsPlugin {
 		;
 	}
 }
-impl PhysicsPlugin {
+impl<B: PhysicsBackend> TrenchBroomPhysicsPlugin<B> {
+	pub fn new(backend: B) -> Self {
+		Self { backend }
+	}
+
 	pub fn add_convex_colliders(
 		mut commands: Commands,
-		query: Query<(Entity, Option<&Brushes>, &Transform), (With<ConvexCollision>, Without<Collider>)>,
-		brush_lists: Res<Assets<BrushList>>,
-		#[cfg(feature = "bsp")] brush_assets: Res<Assets<BspBrushesAsset>>,
+		query: Query<(Entity, Option<&Brushes>, &Transform, Has<LocalSpaceBrushes>), (With<ConvexCollision>, Without<B::Collider>)>,
+		brush_lists: Res<Assets<BrushesAsset>>,
+		#[cfg(feature = "bsp")] brush_assets: Res<Assets<BrushHullsAsset>>,
 		mut tests: ResMut<SceneCollidersReadyTests>,
 	) {
 		#[allow(unused)]
-		for (entity, brushes, transform) in &query {
+		for (entity, brushes, transform, is_local_space) in &query {
 			let Some(brushes) = brushes else {
 				error!(
-					"Entity {entity} has `ConvexCollision`, but no `Brushes`! If you're using BSPs, you may have forgotten to add the `-wrbrushesonly` flag to qbsp. Removing ConvexCollision component..."
+					"Entity {entity} has `ConvexCollision`, but no `Brushes`! If you're using Q1 BSPs, you may have forgotten to add the `-wrbrushesonly` flag to qbsp. Removing ConvexCollision component..."
 				);
 				commands.entity(entity).remove::<ConvexCollision>();
 				continue;
 			};
 			let mut colliders = Vec::new();
-			let Some(brush_geometries) = calculate_convex_physics_geometry(
+			let Some(brush_geometries) = calculate_convex_physics_geometry::<B>(
 				brushes,
 				&brush_lists,
 				#[cfg(feature = "bsp")]
@@ -130,9 +118,9 @@ impl PhysicsPlugin {
 				match physics_geometry {
 					ConvexPhysicsGeometry::Cuboid { center, half_extents } => {
 						colliders.push((
-							center,
+							center - B::vec3(transform.translation),
 							transform.rotation.inverse(),
-							SharedShape::cuboid(half_extents.x, half_extents.y, half_extents.z).into(),
+							B::cuboid_collider(half_extents),
 						));
 					}
 
@@ -142,54 +130,33 @@ impl PhysicsPlugin {
 						}
 
 						// Bring the vertices to the origin if they're generated in world-space (non-bsp)
-						#[cfg(feature = "bsp")]
-						if !matches!(brushes, Brushes::Bsp(_)) {
+						if !is_local_space {
 							for vertex in &mut vertices {
-								*vertex -= transform.translation.adjust_precision();
+								*vertex -= B::vec3(transform.translation);
 							}
 						}
 
-						macro_rules! fail {
-							() => {
-								error!(
-									"Entity {entity}'s brush (index {brush_idx}) is invalid (non-convex), and a collider could not be computed for it!"
-								);
-								continue;
-							};
-						}
-
-						#[cfg(feature = "avian")]
-						let Some(collider) = Collider::convex_hull(vertices) else {
-							fail!();
+						let Some(collider) = B::convex_collider(vertices) else {
+							error!(
+								"Entity {entity}'s brush (index {brush_idx}) is invalid (non-convex), and a collider could not be computed for it!"
+							);
+							continue;
 						};
 
-						// bevy_rapier3d::geometry::Collider::cub
-						#[cfg(feature = "rapier")]
-						let Some(collider) = Collider::convex_hull(&vertices) else {
-							fail!();
-						};
-
-						colliders.push((Vector::ZERO, transform.rotation.inverse(), collider));
+						colliders.push((B::ZERO, transform.rotation.inverse(), collider));
 					}
 				}
 			}
 
 			if colliders.is_empty() {
 				error!(
-					"No colliders produced by brushes for entity {entity}, removing ConvexCollision component. If this is expected behavior, make an issue and i will remove this message."
+					"No colliders produced by brushes for entity {entity}, removing ConvexCollision component. If this is expected behavior, make an issue and I will remove this message."
 				);
 				commands.entity(entity).remove::<ConvexCollision>();
 				continue;
 			}
 
-			#[cfg(feature = "avian")]
-			commands
-				.entity(entity)
-				.insert(Collider::compound(colliders))
-				.insert_if_new(RigidBody::Static);
-
-			#[cfg(feature = "rapier")]
-			commands.entity(entity).insert(Collider::compound(colliders));
+			B::insert_static_collider(commands.entity(entity), B::compound_collider(colliders));
 
 			tests.added_colliders_to_entities.insert(entity);
 		}
@@ -197,7 +164,7 @@ impl PhysicsPlugin {
 
 	pub fn add_trimesh_colliders(
 		mut commands: Commands,
-		query: Query<(Entity, &Mesh3d), (With<TrimeshCollision>, Without<Collider>)>,
+		query: Query<(Entity, &Mesh3d), (With<TrimeshCollision>, Without<B::Collider>)>,
 		meshes: Res<Assets<Mesh>>,
 		mut tests: ResMut<SceneCollidersReadyTests>,
 	) {
@@ -206,28 +173,11 @@ impl PhysicsPlugin {
 				continue;
 			};
 
-			macro_rules! fail {
-				() => {
-					error!("Entity {entity} has TrimeshCollision, but index buffer or vertex buffer of the mesh are in an incompatible format.");
-					continue;
-				};
-			}
-
-			#[cfg(feature = "avian")]
-			{
-				let Some(collider) = Collider::trimesh_from_mesh(mesh) else {
-					fail!();
-				};
-				commands.entity(entity).insert(collider).insert_if_new(RigidBody::Static);
-			}
-
-			#[cfg(feature = "rapier")]
-			{
-				let Some(collider) = Collider::from_bevy_mesh(mesh, &ComputedColliderShape::TriMesh(default())) else {
-					fail!();
-				};
-				commands.entity(entity).insert(collider);
-			}
+			let Some(collider) = B::trimesh_collider(mesh) else {
+				error!("Entity {entity} has TrimeshCollision, but index buffer or vertex buffer of the mesh are in an incompatible format.");
+				continue;
+			};
+			B::insert_static_collider(commands.entity(entity), collider);
 
 			tests.added_colliders_to_entities.insert(entity);
 		}
@@ -238,11 +188,11 @@ impl PhysicsPlugin {
 		mut tests: ResMut<SceneCollidersReadyTests>,
 
 		parent_query: Query<&ChildOf>,
-		has_scene_root: Query<(), With<SceneRoot>>,
+		has_scene_root: Query<(), With<WorldAssetRoot>>,
 
 		children_query: Query<&Children>,
-		has_collider: Query<(), With<Collider>>,
-		still_not_collider_query: Query<(), (Or<(With<ConvexCollision>, With<TrimeshCollision>)>, Without<Collider>)>,
+		has_collider: Query<(), With<B::Collider>>,
+		still_not_collider_query: Query<(), (Or<(With<ConvexCollision>, With<TrimeshCollision>)>, Without<B::Collider>)>,
 	) {
 		let mut scene_roots = HashSet::new();
 

@@ -10,16 +10,15 @@ use bevy::{
 		extract_resource::{ExtractResource, ExtractResourcePlugin},
 		globals::{GlobalsBuffer, GlobalsUniform},
 		render_asset::{RenderAssetPlugin, RenderAssets},
-		render_graph::{RenderGraph, RenderLabel},
 		render_resource::{binding_types::*, *},
-		renderer::{RenderDevice, RenderQueue},
+		renderer::{RenderContext, RenderDevice, RenderGraph, RenderQueue},
 		texture::GpuImage,
 	},
 };
 
 use crate::*;
 
-/// Max animators passed to a shader, must match value in `composite_lightmaps.wgsl`.
+/// Max animators passed to a shader, must match value in `composite_lightmaps.wesl`.
 pub const MAX_ANIMATORS: usize = 255;
 /// Max number of steps in a [`LightingAnimator`].
 pub const MAX_LIGHTMAP_FRAMES: usize = 64;
@@ -46,8 +45,8 @@ pub(crate) fn new_animated_lighting_output_image(extent: Extent3d, dimension: Te
 pub struct BspLightingPlugin;
 impl Plugin for BspLightingPlugin {
 	fn build(&self, app: &mut App) {
-		embedded_asset!(app, "composite_lightmaps.wgsl");
-		embedded_asset!(app, "composite_irradiance_volumes.wgsl");
+		embedded_asset!(app, "composite_lightmaps.wesl");
+		embedded_asset!(app, "composite_irradiance_volumes.wesl");
 
 		#[rustfmt::skip]
 		app
@@ -70,10 +69,10 @@ impl Plugin for BspLightingPlugin {
 			Self::prepare_animated_lighting_bind_groups.in_set(RenderSystems::PrepareBindGroups),
 		);
 
-		let mut render_graph = render_app.world_mut().resource_mut::<RenderGraph>();
-		render_graph.add_node(AnimatedLightingLabel, AnimatedLightingNode);
-
-		render_graph.add_node_edge(AnimatedLightingLabel, bevy::render::graph::CameraDriverLabel);
+		render_app.add_systems(
+			RenderGraph,
+			composite_animated_lighting.before(bevy::core_pipeline::schedule::camera_driver),
+		);
 	}
 
 	fn finish(&self, app: &mut App) {
@@ -82,13 +81,15 @@ impl Plugin for BspLightingPlugin {
 }
 impl BspLightingPlugin {
 	/// Inserts [`Lightmap`] components into entities with [`AnimatedLighting`].
+	///
+	/// BSP meshes already get their [`Lightmap`] at load time; this handles [`AnimatedLightingHandle`]s added afterwards.
 	pub fn insert_animated_lightmaps(
 		mut commands: Commands,
-		query: Query<(Entity, &AnimatedLightingHandle), (Without<Lightmap>, Without<IrradianceVolume>)>,
+		mut query: Query<(Entity, &AnimatedLightingHandle, Option<&mut Mesh3d>), (Without<Lightmap>, Without<IrradianceVolume>)>,
 		animated_lighting_assets: Res<Assets<AnimatedLighting>>,
 		tb_server: Res<TrenchBroomServer>,
 	) {
-		for (entity, animated_lightmap) in &query {
+		for (entity, animated_lightmap, mesh) in &mut query {
 			let Some(animated_lighting) = animated_lighting_assets.get(&animated_lightmap.0) else { continue };
 
 			match animated_lighting.ty {
@@ -98,6 +99,12 @@ impl BspLightingPlugin {
 						uv_rect: Rect::new(0., 0., 1., 1.),
 						bicubic_sampling: tb_server.config.bicubic_lightmap_filtering,
 					});
+
+					// Bevy only re-specializes a mesh's pipeline on `Mesh3d`/`MeshMaterial3d` changes, not `Changed<Lightmap>`.
+					// If the mesh was already specialized without a lightmap, it would stay unlit, so force re-specialization.
+					if let Some(mut mesh) = mesh {
+						mesh.set_changed();
+					}
 				}
 				AnimatedLightingType::IrradianceVolume => {
 					commands.entity(entity).insert(IrradianceVolume {
@@ -192,6 +199,7 @@ pub struct AnimatedLightingBindGroups {
 }
 
 #[derive(Resource, ExtractResource, Clone)]
+#[extract_app(RenderApp)]
 pub struct AnimatedLightingPipeline {
 	lightmap_bind_group_layout: BindGroupLayout,
 	irradiance_volume_bind_group_layout: BindGroupLayout,
@@ -205,7 +213,7 @@ impl FromWorld for AnimatedLightingPipeline {
 	fn from_world(world: &mut World) -> Self {
 		let render_device = world.resource::<RenderDevice>();
 
-		let lightmap_bind_group_layout = render_device.create_bind_group_layout(
+		let lightmap_bind_group_layout = BindGroupLayoutDescriptor::new(
 			"LightmapCompositeImages",
 			&BindGroupLayoutEntries::sequential(
 				ShaderStages::COMPUTE,
@@ -221,7 +229,7 @@ impl FromWorld for AnimatedLightingPipeline {
 			),
 		);
 
-		let irradiance_volume_bind_group_layout = render_device.create_bind_group_layout(
+		let irradiance_volume_bind_group_layout = BindGroupLayoutDescriptor::new(
 			"IrradianceVolumeCompositeImages",
 			&BindGroupLayoutEntries::sequential(
 				ShaderStages::COMPUTE,
@@ -242,8 +250,8 @@ impl FromWorld for AnimatedLightingPipeline {
 			),
 		);
 
-		let globals_bind_group_layout = render_device.create_bind_group_layout(
-			None,
+		let globals_bind_group_layout = BindGroupLayoutDescriptor::new(
+			"globals",
 			&BindGroupLayoutEntries::single(ShaderStages::COMPUTE, uniform_buffer_sized(false, Some(GlobalsUniform::SHADER_SIZE))),
 		);
 
@@ -252,95 +260,93 @@ impl FromWorld for AnimatedLightingPipeline {
 		let lightmap_pipeline = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
 			label: Some("Composite Lightmap Images Pipeline".into()),
 			layout: vec![lightmap_bind_group_layout.clone(), globals_bind_group_layout.clone()],
-			push_constant_ranges: vec![],
-			shader: world.load_asset("embedded://bevy_trenchbroom/bsp/lighting/composite_lightmaps.wgsl"),
+			immediate_size: 0,
+			shader: world.load_asset("embedded://bevy_trenchbroom/bsp/lighting/composite_lightmaps.wesl"),
 			shader_defs: vec![],
 			entry_point: Some("main".into()),
 			zero_initialize_workgroup_memory: true,
+			constants: vec![],
 		});
 
 		let irradiance_volume_pipeline = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
 			label: Some("Composite Irradiance Volume Images Pipeline".into()),
 			layout: vec![irradiance_volume_bind_group_layout.clone(), globals_bind_group_layout.clone()],
-			push_constant_ranges: vec![],
-			shader: world.load_asset("embedded://bevy_trenchbroom/bsp/lighting/composite_irradiance_volumes.wgsl"),
+			immediate_size: 0,
+			shader: world.load_asset("embedded://bevy_trenchbroom/bsp/lighting/composite_irradiance_volumes.wesl"),
 			shader_defs: vec![],
 			entry_point: Some("main".into()),
 			zero_initialize_workgroup_memory: true,
+			constants: vec![],
 		});
 
 		Self {
-			lightmap_bind_group_layout,
-			irradiance_volume_bind_group_layout,
-			globals_bind_group_layout,
+			lightmap_bind_group_layout: render_device
+				.create_bind_group_layout(Some(lightmap_bind_group_layout.label.as_ref()), &lightmap_bind_group_layout.entries),
+			irradiance_volume_bind_group_layout: render_device.create_bind_group_layout(
+				Some(irradiance_volume_bind_group_layout.label.as_ref()),
+				&irradiance_volume_bind_group_layout.entries,
+			),
+			globals_bind_group_layout: render_device
+				.create_bind_group_layout(Some(globals_bind_group_layout.label.as_ref()), &globals_bind_group_layout.entries),
 			lightmap_pipeline,
 			irradiance_volume_pipeline,
 		}
 	}
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct AnimatedLightingLabel;
+/// Composites animated lighting for all [`AnimatedLighting`] assets. Runs before the camera driver.
+pub fn composite_animated_lighting(world: &World, mut render_context: RenderContext) {
+	let bind_groups = world.resource::<AnimatedLightingBindGroups>();
+	let Some(globals_bind_group) = &bind_groups.globals else { return };
+	let pipeline_cache = world.resource::<PipelineCache>();
+	let pipeline = world.resource::<AnimatedLightingPipeline>();
+	let animated_lighting_assets = world.resource::<RenderAssets<AnimatedLighting>>();
+	let gpu_images = world.resource::<RenderAssets<GpuImage>>();
 
-pub struct AnimatedLightingNode;
+	let mut pass = render_context.command_encoder().begin_compute_pass(&ComputePassDescriptor {
+		label: Some("Composite animated lighting"),
+		..default()
+	});
 
-impl bevy::render::render_graph::Node for AnimatedLightingNode {
-	fn run<'w>(
-		&self,
-		_graph: &mut bevy::render::render_graph::RenderGraphContext,
-		render_context: &mut bevy::render::renderer::RenderContext<'w>,
-		world: &'w World,
-	) -> Result<(), bevy::render::render_graph::NodeRunError> {
-		let bind_groups = world.resource::<AnimatedLightingBindGroups>();
-		let Some(globals_bind_group) = &bind_groups.globals else { return Ok(()) };
-		let pipeline_cache = world.resource::<PipelineCache>();
-		let pipeline = world.resource::<AnimatedLightingPipeline>();
-		let animated_lighting_assets = world.resource::<RenderAssets<AnimatedLighting>>();
-		let gpu_images = world.resource::<RenderAssets<GpuImage>>();
+	for (id, bind_group) in &bind_groups.values {
+		let Some(animated_lighting) = animated_lighting_assets.get(*id) else { continue };
+		let Some(output_image) = gpu_images.get(&animated_lighting.output) else { continue };
 
-		let mut pass = render_context.command_encoder().begin_compute_pass(&ComputePassDescriptor {
-			label: Some("Composite animated lighting"),
-			..default()
-		});
+		// TODO if there is only unanimated styles, and it's already run once, we don't need to run it again!
+		match animated_lighting.ty {
+			AnimatedLightingType::Lightmap => {
+				let Some(pipeline) = pipeline_cache.get_compute_pipeline(pipeline.lightmap_pipeline) else { return };
 
-		for (id, bind_group) in &bind_groups.values {
-			let Some(animated_lighting) = animated_lighting_assets.get(*id) else { continue };
-			let Some(output_image) = gpu_images.get(&animated_lighting.output) else { continue };
+				pass.set_pipeline(pipeline);
 
-			// TODO if there is only unanimated styles, and it's already run once, we don't need to run it again!
-			match animated_lighting.ty {
-				AnimatedLightingType::Lightmap => {
-					let Some(pipeline) = pipeline_cache.get_compute_pipeline(pipeline.lightmap_pipeline) else { return Ok(()) };
+				pass.set_bind_group(0, bind_group, &[]);
+				pass.set_bind_group(1, globals_bind_group, &[]);
 
-					pass.set_pipeline(pipeline);
+				pass.dispatch_workgroups(
+					output_image.texture_descriptor.size.width.div_ceil(LIGHTMAP_WORKGROUP_SIZE),
+					output_image.texture_descriptor.size.height.div_ceil(LIGHTMAP_WORKGROUP_SIZE),
+					1,
+				);
+			}
 
-					pass.set_bind_group(0, bind_group, &[]);
-					pass.set_bind_group(1, globals_bind_group, &[]);
+			AnimatedLightingType::IrradianceVolume => {
+				let Some(pipeline) = pipeline_cache.get_compute_pipeline(pipeline.irradiance_volume_pipeline) else { return };
 
-					pass.dispatch_workgroups(
-						output_image.size.width.div_ceil(LIGHTMAP_WORKGROUP_SIZE),
-						output_image.size.height.div_ceil(LIGHTMAP_WORKGROUP_SIZE),
-						1,
-					);
-				}
+				pass.set_pipeline(pipeline);
 
-				AnimatedLightingType::IrradianceVolume => {
-					let Some(pipeline) = pipeline_cache.get_compute_pipeline(pipeline.irradiance_volume_pipeline) else { return Ok(()) };
+				pass.set_bind_group(0, bind_group, &[]);
+				pass.set_bind_group(1, globals_bind_group, &[]);
 
-					pass.set_pipeline(pipeline);
-
-					pass.set_bind_group(0, bind_group, &[]);
-					pass.set_bind_group(1, globals_bind_group, &[]);
-
-					pass.dispatch_workgroups(
-						output_image.size.width.div_ceil(IRRADIANCE_VOLUME_WORKGROUP_SIZE),
-						output_image.size.height.div_ceil(IRRADIANCE_VOLUME_WORKGROUP_SIZE),
-						output_image.size.depth_or_array_layers.div_ceil(IRRADIANCE_VOLUME_WORKGROUP_SIZE),
-					);
-				}
+				pass.dispatch_workgroups(
+					output_image.texture_descriptor.size.width.div_ceil(IRRADIANCE_VOLUME_WORKGROUP_SIZE),
+					output_image.texture_descriptor.size.height.div_ceil(IRRADIANCE_VOLUME_WORKGROUP_SIZE),
+					output_image
+						.texture_descriptor
+						.size
+						.depth_or_array_layers
+						.div_ceil(IRRADIANCE_VOLUME_WORKGROUP_SIZE),
+				);
 			}
 		}
-
-		Ok(())
 	}
 }

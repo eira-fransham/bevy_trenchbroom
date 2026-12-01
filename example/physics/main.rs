@@ -1,51 +1,64 @@
-#[cfg(all(not(feature = "rapier"), not(feature = "avian")))]
-compile_error!("Please enable either the `rapier` or `avian` feature flags to test a specific physics engine!");
+extern crate seismon_bsp as bevy_trenchbroom;
 
-#[cfg(feature = "avian")]
 use avian3d::prelude::*;
-use bevy::math::*;
 use bevy::prelude::*;
-#[cfg(feature = "rapier")]
-use bevy_rapier3d::prelude::*;
-use bevy_trenchbroom::config::WriteTrenchBroomConfigOnStartPlugin;
-use bevy_trenchbroom::prelude::*;
-use nil::prelude::*;
+use seismon_bsp::bsp::Bsp;
+use seismon_bsp::config::WriteTrenchBroomConfigOnStartPlugin;
+use seismon_bsp::geometry::LocalSpaceBrushes;
+use seismon_bsp::physics::ConvexCollision;
+use seismon_bsp::prelude::*;
+
+use bevy_trenchbroom_macros::*;
 
 #[solid_class]
 pub struct FuncDoor;
 
-#[cfg(feature = "avian")]
-fn physics_plugins(app: &mut App) {
-	app.add_plugins((PhysicsPlugins::default(), PhysicsDebugPlugin::default()));
-}
-
-#[cfg(feature = "rapier")]
-fn physics_plugins(app: &mut App) {
-	app.add_plugins((RapierPhysicsPlugin::<()>::default(), RapierDebugRenderPlugin::default()));
-}
-
 fn main() {
 	App::new()
-		.add_plugins(DefaultPlugins.set(AssetPlugin {
-			file_path: "../../assets".s(),
-			..default()
-		}))
-		.add_plugins(physics_plugins)
+		.add_plugins(
+			DefaultPlugins
+				.set(AssetPlugin {
+					file_path: "../../assets".to_string(),
+					..default()
+				})
+				.set(ImagePlugin::default_nearest()),
+		)
 		.add_plugins(example_commons::ExampleCommonsPlugin)
 		.add_systems(Update, make_unlit)
 		.add_plugins(
+			// The `avian_f32` feature automatically adds the Avian physics integration to `TrenchBroomPlugins`.
 			TrenchBroomPlugins(
 				TrenchBroomConfig::new("bevy_trenchbroom_example")
-					.default_solid_spawn_hooks(|| SpawnHooks::new().convex_collider())
+					.default_solid_scene_hooks(|| SceneHooks::new().convex_collider())
 					.no_bsp_lighting(true),
 			)
 			.build()
 			// I use bsp_loading to write the config.
 			.disable::<WriteTrenchBroomConfigOnStartPlugin>(),
 		)
+		.add_plugins((PhysicsPlugins::default(), PhysicsDebugPlugin))
 		.add_systems(PostStartup, setup_scene)
+		.add_systems(Update, (apply_bsp_transform, add_bsp_colliders))
 		.add_systems(FixedUpdate, spawn_cubes)
 		.run();
+}
+
+/// Maps are loaded in TrenchBroom space. Once the BSP is loaded, this sets the entity's transform to [`Bsp::transform`] to convert it into Bevy space.
+#[derive(Component)]
+struct ApplyBspTransform(Handle<Bsp>);
+
+fn apply_bsp_transform(mut commands: Commands, query: Query<(Entity, &ApplyBspTransform)>, bsps: Res<Assets<Bsp>>) {
+	for (entity, apply) in &query {
+		let Some(bsp) = bsps.get(&apply.0) else { continue };
+		commands.entity(entity).insert(bsp.transform).remove::<ApplyBspTransform>();
+	}
+}
+
+/// BSP models don't run scene hooks, instead the root entity of each model holds its brushes, so we add colliders to them here.
+fn add_bsp_colliders(mut commands: Commands, query: Query<Entity, (Added<LocalSpaceBrushes>, Without<ConvexCollision>)>) {
+	for entity in &query {
+		commands.entity(entity).insert(ConvexCollision);
+	}
 }
 
 fn spawn_cubes(mut commands: Commands, time: Res<Time>, mut local: Local<Option<Timer>>) {
@@ -67,8 +80,15 @@ fn spawn_cubes(mut commands: Commands, time: Res<Time>, mut local: Local<Option<
 }
 
 fn setup_scene(mut commands: Commands, asset_server: Res<AssetServer>) {
-	commands.spawn((SceneRoot(asset_server.load("maps/example.map#Scene")), Transform::from_xyz(-5., 0., 0.)));
-	commands.spawn((SceneRoot(asset_server.load("maps/example.bsp#Scene")), Transform::from_xyz(5., 0., 0.)));
+	let bsp: Handle<Bsp> = asset_server.load("maps/example.bsp");
+
+	commands.spawn((Transform::from_xyz(-5., 0., 0.), Visibility::default())).with_child((
+		WorldAssetRoot(asset_server.load("maps/example.map#Scene")),
+		ApplyBspTransform(bsp.clone()),
+	));
+	commands
+		.spawn((Transform::from_xyz(5., 0., 0.), Visibility::default()))
+		.with_child((WorldAssetRoot(asset_server.load("maps/example.bsp#Model0")), ApplyBspTransform(bsp)));
 
 	commands.spawn((
 		example_commons::DebugCamera,

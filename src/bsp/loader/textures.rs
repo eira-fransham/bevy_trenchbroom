@@ -4,34 +4,44 @@ use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::*;
 
-pub struct EmbeddedTextures<'d> {
-	pub images: HashMap<&'d str, (Image, Handle<Image>)>,
+pub struct EmbeddedTextures {
+	pub images: HashMap<String, (Image, Handle<Image>)>,
 	pub textures: HashMap<String, BspEmbeddedTexture>,
 }
 
-impl<'d> EmbeddedTextures<'d> {
-	pub async fn setup<'a: 'd, 'lc>(ctx: &mut BspLoadCtx<'a, 'lc>) -> anyhow::Result<Self> {
+fn is_cutout_texture(name: &str) -> bool {
+	name.as_bytes()[0] == b'{'
+}
+
+impl EmbeddedTextures {
+	pub async fn setup<'a, 'lc>(ctx: &mut BspLoadCtx<'a, 'lc>) -> anyhow::Result<Self> {
 		let config = &ctx.loader.tb_server.config;
 
-		// Have to clone `texture_pallette` for the borrow checker. Can't figure out why.
-		let palette = match ctx.load_context.read_asset_bytes(config.texture_pallette.clone()).await.ok() {
-			Some(bytes) => Palette::parse(&bytes).map_err(|err| anyhow!("Parsing palette file {:?}: {err}", config.texture_pallette))?,
+		// Have to clone `texture_palette` for the borrow checker. Can't figure out why.
+		// Can't and_then because of the await.
+		let palette = match &config.texture_palette {
+			Some(palette_path) => match ctx.load_context.read_asset_bytes(palette_path.clone()).await.ok() {
+				Some(bytes) => Palette::parse(&bytes).map_err(|err| anyhow!("Parsing palette file {palette_path:?}: {err}"))?,
+				None => QUAKE_PALETTE.clone(),
+			},
 			None => QUAKE_PALETTE.clone(),
 		};
 
-		let images: HashMap<&str, (Image, Handle<Image>)> = ctx
+		let images: HashMap<String, (Image, Handle<Image>)> = ctx
 			.data
 			.textures
 			.iter()
 			.flatten()
-			.filter(|texture| texture.data.is_some())
+			.filter(|texture| texture.data.full.is_some())
 			.map(|texture| {
-				let Some(data) = &texture.data else { unreachable!() };
-				let name = texture.header.name.as_str();
+				let Some(data) = &texture.data.full else { unreachable!() };
+				let name = texture.header.name;
 
-				let is_cutout_texture = name.starts_with('{');
+				let is_cutout_texture = is_cutout_texture(name.as_str());
 
-				let mut image = Image::new(
+				let palette = texture.data.palette.as_ref().unwrap_or(&palette);
+
+				let image = Image::new(
 					Extent3d {
 						width: texture.header.width,
 						height: texture.header.height,
@@ -52,11 +62,10 @@ impl<'d> EmbeddedTextures<'d> {
 					TextureFormat::Rgba8UnormSrgb,
 					config.bsp_textures_asset_usages,
 				);
-				image.sampler = config.texture_sampler.clone();
 
 				let image_handle = ctx.load_context.get_label_handle(format!("{TEXTURE_PREFIX}{name}"));
 
-				(texture.header.name.as_str(), (image, image_handle))
+				(name.as_str().to_string(), (image, image_handle))
 			})
 			.collect();
 
@@ -64,12 +73,12 @@ impl<'d> EmbeddedTextures<'d> {
 
 		for (name, (image, image_handle)) in &images {
 			#[cfg(feature = "client")]
-			let is_cutout_texture = name.starts_with('{');
+			let is_cutout_texture = is_cutout_texture(name);
 
 			let material = (config.load_embedded_texture)(EmbeddedTextureLoadView {
 				parent_view: TextureLoadView {
-					name,
-					tb_config: config,
+					name: name.as_str(),
+					tb_server: &ctx.loader.tb_server,
 					load_context: ctx.load_context,
 					asset_server: ctx.asset_server,
 					entities: ctx.entities,
@@ -78,13 +87,14 @@ impl<'d> EmbeddedTextures<'d> {
 					embedded_textures: Some(&images),
 				},
 
+				bsp_format: ctx.data.parse_ctx.format,
 				image_handle,
 				image,
 			})
 			.await;
 
 			textures.insert(
-				name.s(),
+				name.clone(),
 				BspEmbeddedTexture {
 					image: image_handle.clone(),
 					material,

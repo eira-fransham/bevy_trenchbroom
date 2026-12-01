@@ -1,6 +1,7 @@
 use brush::Brush;
 use fgd::FgdType;
-use geometry::BrushList;
+use geometry::BrushesAsset;
+use std::any::type_name;
 
 use crate::*;
 
@@ -20,10 +21,10 @@ impl Plugin for QuakeMapPlugin {
 /// Quake map loaded from a .map file.
 #[derive(Reflect, Asset, Debug, Clone)]
 pub struct QuakeMap {
-	pub scene: Handle<Scene>,
+	pub scene: Handle<WorldAsset>,
 	pub meshes: Vec<Handle<Mesh>>,
 	/// Maps from entity indexes to brush lists.
-	pub brush_lists: HashMap<usize, Handle<BrushList>>,
+	pub brush_lists: HashMap<usize, Handle<BrushesAsset>>,
 	pub entities: QuakeMapEntities,
 }
 
@@ -31,7 +32,7 @@ pub struct QuakeMap {
 #[derive(Reflect, Debug, Clone, Default, Deref, DerefMut)]
 pub struct QuakeMapEntities(pub Vec<QuakeMapEntity>);
 impl QuakeMapEntities {
-	pub fn from_quake_util(qmap: quake_util::qmap::QuakeMap, config: &TrenchBroomConfig) -> Self {
+	pub fn from_quake_map(qmap: quake_map::QuakeMap) -> Self {
 		let mut entities = Self::default();
 		entities.reserve(qmap.entities.len());
 
@@ -44,7 +45,7 @@ impl QuakeMapEntities {
 
 			entities.push(QuakeMapEntity {
 				properties,
-				brushes: entity.brushes.iter().map(|brush| Brush::from_quake_util(brush, config)).collect(),
+				brushes: entity.brushes.iter().map(Brush::from_quake_map).collect(),
 			});
 		}
 
@@ -90,11 +91,11 @@ impl QuakeMapEntity {
 		let s = self
 			.properties
 			.get(key)
-			.ok_or_else(|| QuakeEntityError::RequiredPropertyNotFound { property: key.s() })?;
+			.ok_or_else(|| QuakeEntityError::RequiredPropertyNotFound { property: key.to_string() })?;
 
 		T::fgd_parse(s).map_err(|err| QuakeEntityError::PropertyParseError {
-			property: key.s(),
-			value: s.s(),
+			property: key.to_string(),
+			value: s.to_string(),
 			required_type: type_name::<T>(),
 			error: format!("{err}"),
 		})

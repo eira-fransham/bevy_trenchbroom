@@ -94,8 +94,8 @@ impl TrenchBroomTag {
 		}
 	}
 
-	pub(crate) fn to_json(&self, match_type: &str) -> json::JsonValue {
-		let mut json = json::object! {
+	pub(crate) fn to_json(&self, match_type: &str) -> jzon::JsonValue {
+		let mut json = jzon::object! {
 			"name": self.name.clone(),
 			"attribs": self.attributes.iter().copied().map(TrenchBroomTagAttribute::config_str).collect::<Vec<_>>(),
 			"match": match_type,
@@ -131,19 +131,31 @@ pub enum BitFlag {
 	#[default]
 	Unused,
 	/// Shows up in-editor with the specified name and optional description.
-	Used { name: String, description: Option<String> },
+	Used {
+		name: Cow<'static, str>,
+		description: Option<Cow<'static, str>>,
+	},
 }
-impl From<BitFlag> for json::JsonValue {
+impl BitFlag {
+	#[inline] // We use &str to avoid `None` description causing an unspecified generic
+	pub fn new(name: &'static str, description: Option<&'static str>) -> Self {
+		Self::Used {
+			name: name.into(),
+			description: description.map(Into::into),
+		}
+	}
+}
+impl From<BitFlag> for jzon::JsonValue {
 	fn from(value: BitFlag) -> Self {
 		match value {
-			BitFlag::Unused => json::object! { "unused": true },
+			BitFlag::Unused => jzon::object! { "unused": true },
 			BitFlag::Used { name, description } => {
-				let mut json = json::object! {
-					"name": name.clone(),
+				let mut json = jzon::object! {
+					"name": name.as_ref(),
 				};
 
 				if let Some(description) = description {
-					json.insert("description", description.clone()).unwrap();
+					json.insert("description", description.as_ref()).unwrap();
 				}
 
 				json
@@ -181,9 +193,9 @@ impl DefaultFaceAttributes {
 			|| self.color.is_some()
 	}
 }
-impl From<&DefaultFaceAttributes> for json::JsonValue {
+impl From<&DefaultFaceAttributes> for jzon::JsonValue {
 	fn from(value: &DefaultFaceAttributes) -> Self {
-		let mut json = json::JsonValue::new_object();
+		let mut json = jzon::JsonValue::new_object();
 
 		if let Some(value) = value.offset {
 			json.insert("offset", value.to_array().as_ref()).unwrap();

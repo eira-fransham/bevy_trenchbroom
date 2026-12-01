@@ -1,29 +1,32 @@
+use std::io;
+
 use bevy::{
-	asset::{AssetLoadError, AssetLoader, AsyncReadExt, LoadDirectError},
+	asset::{AssetLoader, AsyncReadExt},
 	platform::collections::hash_map::Entry,
 	tasks::ConditionalSendFuture,
 };
 use brush::{BrushSurfacePolygon, ConvexHull, generate_mesh_from_brush_polygons};
 use config::TextureLoadView;
-use geometry::{BrushList, Brushes, MapGeometryTexture};
+use geometry::{Brushes, BrushesAsset, MapGeometryTexture};
 
 use crate::{
-	class::{QuakeClassMeshView, QuakeClassSpawnView, generate_class_map},
-	geometry::MapGeometry,
-	util::MapFileType,
+	class::{QuakeClassMeshView, QuakeClassSpawnView, generate_class_map, spawn_quake_entity_into_scene},
+	geometry::BrushGeometry,
+	util::{LoaderAssetServer, MapFileType, TextureSizeCache},
 };
 
 use super::*;
 
+#[derive(TypePath)]
 pub struct QuakeMapLoader {
-	pub asset_server: AssetServer,
+	pub asset_server: LoaderAssetServer,
 	pub tb_server: TrenchBroomServer,
 	pub type_registry: AppTypeRegistry,
 }
 impl FromWorld for QuakeMapLoader {
 	fn from_world(world: &mut World) -> Self {
 		Self {
-			asset_server: world.resource::<AssetServer>().clone(),
+			asset_server: LoaderAssetServer::from_world(world),
 			tb_server: world.resource::<TrenchBroomServer>().clone(),
 			type_registry: world.resource::<AppTypeRegistry>().clone(),
 		}
@@ -48,11 +51,12 @@ impl AssetLoader for QuakeMapLoader {
 		load_context: &mut bevy::asset::LoadContext,
 	) -> impl ConditionalSendFuture<Output = Result<Self::Asset, Self::Error>> {
 		Box::pin(async move {
+			let asset_server = self.asset_server.get()?;
 			let mut input = String::new();
 			reader.read_to_string(&mut input).await?;
 
-			let quake_util_map = quake_util::qmap::parse(&mut io::Cursor::new(input))?;
-			let mut entities = QuakeMapEntities::from_quake_util(quake_util_map, &self.tb_server.config);
+			let quake_map = quake_map::parse(&mut io::Cursor::new(input))?;
+			let mut entities = QuakeMapEntities::from_quake_map(quake_map);
 
 			let mut mesh_handles = Vec::new();
 			let mut brush_lists = HashMap::default();
@@ -74,12 +78,15 @@ impl AssetLoader for QuakeMapLoader {
 					.map(|(brush_idx, brush)| (brush_idx, self.tb_server.config.from_bevy_space_f64(brush.center()).as_vec3()));
 
 				if let Some((origin_brush_idx, origin_point)) = origin_point {
-					map_entity.properties.insert("origin".s(), origin_point.fgd_to_string_unquoted());
+					map_entity.properties.insert("origin".to_string(), origin_point.fgd_to_string_unquoted());
 					map_entity.brushes.remove(origin_brush_idx);
 				}
 			}
 
 			let class_map = self.generate_class_map();
+
+			let mut texture_size_cache: TextureSizeCache<&str> = default();
+			let mut material_cache: HashMap<&str, Handle<GenericMaterial>> = default();
 
 			for (map_entity_idx, map_entity) in entities.iter().enumerate() {
 				let Some(classname) = map_entity.properties.get("classname") else { continue };
@@ -97,12 +104,13 @@ impl AssetLoader for QuakeMapLoader {
 
 				if class.info.ty.is_solid() {
 					let mut grouped_polygons: HashMap<&str, Vec<BrushSurfacePolygon>> = default();
-					let mut texture_size_cache: HashMap<&str, UVec2> = default();
-					let mut material_cache: HashMap<&str, Handle<GenericMaterial>> = default();
 
 					for brush in &map_entity.brushes {
 						for polygon in brush.polygonize() {
-							grouped_polygons.entry(&polygon.surface.texture).or_default().push(polygon);
+							grouped_polygons
+								.entry(&polygon.surface.texture)
+								.or_insert_with(|| Vec::with_capacity(8))
+								.push(polygon);
 						}
 					}
 
@@ -113,52 +121,21 @@ impl AssetLoader for QuakeMapLoader {
 							continue;
 						}
 
-						let texture_size = *match texture_size_cache.entry(texture) {
-							Entry::Occupied(x) => x.into_mut(),
-							Entry::Vacant(x) => x.insert('size_searcher: {
-								for ext in &self.tb_server.config.texture_extensions {
-									match load_context
-										.loader()
-										.immediate()
-										.load::<Image>(
-											self.tb_server
-												.config
-												.material_root
-												.join(format!("{}.{}", &polygons[0].surface.texture, ext)),
-										)
-										.await
-									{
-										Ok(image) => break 'size_searcher image.take().size(),
-										Err(LoadDirectError::LoadError {
-											dependency: _,
-											error: AssetLoadError::AssetReaderError(_),
-										}) => {}
-										Err(err) => {
-											error!("Failed to get size for texture \"{texture}.{ext}\": {err}");
-											break 'size_searcher UVec2::splat(1);
-										}
-									}
-								}
+						let texture_size = texture_size_cache.entry(texture, load_context, &self.tb_server.config).await;
 
-								error!(
-									"Failed to get size for texture {texture:?} looking for the following extensions: {:?}",
-									self.tb_server.config.texture_extensions
-								);
-								UVec2::splat(1)
-							}),
-						};
-
+						// Unrolled into match expression because async
 						let material = match material_cache.entry(texture) {
 							Entry::Occupied(x) => x.into_mut(),
 							Entry::Vacant(x) => x.insert(
 								(self.tb_server.config.load_loose_texture)(TextureLoadView {
 									name: texture,
-									tb_config: &self.tb_server.config,
+									tb_server: &self.tb_server,
 									load_context,
-									asset_server: &self.asset_server,
+									asset_server: &asset_server,
 									entities: &entities,
 									#[cfg(feature = "client")]
 									alpha_mode: None,
+									#[cfg(feature = "bsp")]
 									embedded_textures: None,
 								})
 								.await,
@@ -169,16 +146,16 @@ impl AssetLoader for QuakeMapLoader {
 						let mut mesh = generate_mesh_from_brush_polygons(&polygons, &self.tb_server.config, texture_size);
 
 						if let Ok(origin_point) = map_entity.get::<Vec3>("origin") {
-							mesh = mesh.translated_by(self.tb_server.config.to_bevy_space(-origin_point));
+							mesh = mesh.translated_by(-origin_point);
 						}
 
-						let mesh_entity = world.spawn((Name::new(texture.s()), Transform::default())).id();
+						let mesh_entity = world.spawn((Name::new(texture.to_string()), Transform::default())).id();
 
 						meshes.push((
 							mesh_entity,
 							mesh,
 							MapGeometryTexture {
-								name: texture.s(),
+								name: Some(texture.to_owned()),
 								material,
 								#[cfg(all(feature = "client", feature = "bsp"))]
 								lightmap: None,
@@ -212,12 +189,7 @@ impl AssetLoader for QuakeMapLoader {
 					meshes: &mut mesh_views,
 				};
 
-				class
-					.apply_spawn_fn_recursive(&mut view)
-					.map_err(|err| anyhow!("spawning entity {map_entity_idx} ({classname}): {err}"))?;
-
-				(self.tb_server.config.global_spawner)(&mut view)
-					.map_err(|err| anyhow!("spawning entity {map_entity_idx} ({classname}) with global spawner: {err}"))?;
+				spawn_quake_entity_into_scene(&mut view).map_err(|err| anyhow!("spawning entity {map_entity_idx} ({classname}): {err}"))?;
 
 				for (mesh_entity, mesh, _) in meshes {
 					let handle = load_context.add_labeled_asset(format!("Mesh{}", mesh_handles.len()), mesh);
@@ -225,19 +197,32 @@ impl AssetLoader for QuakeMapLoader {
 					// We add the children at the end to prevent the console flooding with warnings about broken Transform and Visibility hierarchies.
 					world
 						.entity_mut(mesh_entity)
-						.insert((Mesh3d(handle.clone()), ChildOf(entity), MapGeometry));
+						.insert((Mesh3d(handle.clone()), ChildOf(entity), BrushGeometry));
 
 					mesh_handles.push(handle);
 				}
 
-				let brush_list_handle = load_context.add_labeled_asset(format!("Brushes{map_entity_idx}"), BrushList(map_entity.brushes.clone()));
-				brush_lists.insert(map_entity_idx, brush_list_handle.clone());
+				// If we have brushes, add them as an asset and insert them
+				if !map_entity.brushes.is_empty() {
+					let brush_list_handle =
+						load_context.add_labeled_asset(format!("Brushes{map_entity_idx}"), BrushesAsset(map_entity.brushes.clone()));
+					brush_lists.insert(map_entity_idx, brush_list_handle.clone());
 
-				world.entity_mut(entity).insert(Brushes::Shared(brush_list_handle));
+					world.entity_mut(entity).insert(Brushes::Shared(brush_list_handle));
+				}
+				// HACK: Some solid entities (like TrenchBroom's linked groups) might not have any brushes in them. This removes an annoying warning printed in the console in this case.
+				//       This could probably be better implemented if we had scene systems, but oh well.
+				#[cfg(feature = "physics-integration")]
+				if !world.entity(entity).contains::<Brushes>() {
+					world.entity_mut(entity).remove::<crate::physics::ConvexCollision>();
+				}
 			}
 
+			drop(texture_size_cache);
+			drop(material_cache);
+
 			Ok(QuakeMap {
-				scene: load_context.add_labeled_asset("Scene".s(), Scene::new(world)),
+				scene: load_context.add_labeled_asset("Scene".to_string(), WorldAsset::new(world)),
 				meshes: mesh_handles,
 				brush_lists,
 				entities,
@@ -256,33 +241,58 @@ mod tests {
 	use super::*;
 
 	#[cfg(feature = "client")]
-	#[test]
-	fn map_loading() {
+	fn test_app() -> App {
 		let mut app = App::new();
 
 		// Can't find a better solution than this mess :(
 		#[rustfmt::skip]
 		app
-			.add_plugins((AssetPlugin::default(), TaskPoolPlugin::default(), bevy::time::TimePlugin))
-			.insert_resource(TrenchBroomServer::new(
-				TrenchBroomConfig::default()
-					.suppress_invalid_entity_definitions(true)
+			.add_plugins((
+				AssetPlugin::default(),
+				TaskPoolPlugin::default(),
+				bevy::time::TimePlugin,
 			))
 			.init_asset::<Image>()
 			.init_asset::<StandardMaterial>()
+			.add_plugins(
+				CorePlugin(
+					TrenchBroomConfig::default()
+						.suppress_invalid_entity_definitions(true)
+				)
+			)
 			.init_asset::<Mesh>()
-			.init_asset::<Scene>()
+			.init_asset::<WorldAsset>()
 			.init_asset::<QuakeMap>()
-			.init_asset::<BrushList>()
+			.init_asset::<BrushesAsset>()
 			.init_asset_loader::<QuakeMapLoader>()
 		;
+		app
+	}
+
+	#[cfg(feature = "client")]
+	#[test]
+	fn map_loading() {
+		let app = test_app();
 
 		smol::block_on(async {
 			app.world()
 				.resource::<AssetServer>()
+				.load_builder()
 				.load_untyped_async("maps/example.map")
 				.await
 				.unwrap();
 		});
+	}
+
+	/// The [`AssetServer`] owns its loaders, so the loader must not keep the server alive in turn.
+	#[cfg(feature = "client")]
+	#[test]
+	fn loader_drops_with_app() {
+		let app = test_app();
+		let loader =
+			std::sync::Arc::downgrade(&smol::block_on(app.world().resource::<AssetServer>().get_asset_loader_with_extension("map")).unwrap());
+
+		drop(app);
+		assert!(loader.upgrade().is_none(), "the AssetServer outlived its App");
 	}
 }

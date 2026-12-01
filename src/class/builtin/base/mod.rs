@@ -1,9 +1,13 @@
+use crate::fgd::{TargetDestination, TargetSource};
+
 use super::*;
 
-flat! {
-	#[cfg(feature = "bsp")]
-	bsp;
-}
+#[cfg(feature = "bsp")]
+mod bsp;
+#[cfg(feature = "bsp")]
+pub use bsp::*;
+
+use bevy_trenchbroom_macros::*;
 
 /// The prefix used by base classes provided by bevy_trenchbroom.
 ///
@@ -17,6 +21,7 @@ impl Plugin for BaseClassesPlugin {
 		#[rustfmt::skip]
 		app
 			.register_type_data::<Transform, ReflectQuakeClass>()
+			.register_type_data::<Name, ReflectQuakeClass>()
 		;
 
 		#[cfg(feature = "client")]
@@ -67,7 +72,7 @@ impl QuakeClass for Transform {
 
 	fn class_spawn(view: &mut QuakeClassSpawnView) -> anyhow::Result<()> {
 		view.world.entity_mut(view.entity).insert(Transform {
-			translation: read_translation_from_entity(view.src_entity, view.tb_config)?,
+			translation: read_translation_from_entity(view.src_entity)?,
 			rotation: read_rotation_from_entity(view.src_entity)?,
 			scale: match view.src_entity.get::<f32>("scale") {
 				Ok(scale) => Vec3::splat(scale),
@@ -75,6 +80,36 @@ impl QuakeClass for Transform {
 				Err(_) => view.src_entity.get::<Vec3>("scale")?.xzy(),
 			},
 		});
+		Ok(())
+	}
+}
+
+impl QuakeClass for Name {
+	const CLASS_INFO: QuakeClassInfo = QuakeClassInfo {
+		ty: QuakeClassType::Base,
+		name: "__name",
+		description: None,
+		base: &[],
+
+		model: None,
+		color: None,
+		iconsprite: None,
+		size: None,
+		decal: false,
+
+		properties: &[QuakeClassProperty {
+			ty: String::PROPERTY_TYPE,
+			name: "name",
+			title: Some("Name"),
+			description: None,
+			default_value: Some(String::new),
+		}],
+	};
+
+	fn class_spawn(view: &mut QuakeClassSpawnView) -> anyhow::Result<()> {
+		view.world
+			.entity_mut(view.entity)
+			.insert(Name::new(view.src_entity.get::<String>("name")?));
 		Ok(())
 	}
 }
@@ -103,7 +138,7 @@ impl QuakeClass for Visibility {
 			name: "visibility",
 			title: Some("Visibility"),
 			description: None,
-			default_value: Some(|| "\"Inherited\"".s()),
+			default_value: Some(|| "\"Inherited\"".to_string()),
 		}],
 	};
 
@@ -114,10 +149,10 @@ impl QuakeClass for Visibility {
 			Some("Visible") => Visibility::Visible,
 			None => Visibility::default(),
 			Some(value) => Err(qmap::QuakeEntityError::PropertyParseError {
-				property: "visibility".s(),
-				value: value.s(),
+				property: "visibility".to_string(),
+				value: value.to_string(),
 				required_type: "Visibility",
-				error: "Must be either `Inherited`, `Hidden`, or `Visible`".s(),
+				error: "Must be either `Inherited`, `Hidden`, or `Visible`".to_string(),
 			})?,
 		};
 
@@ -127,6 +162,8 @@ impl QuakeClass for Visibility {
 	}
 }
 
+// TODO: It would be nice to have these be tuple structs.
+
 /// Quake entity IO - Able to target entities with the [`Targetable`] component.
 ///
 /// TODO: this is currently just a skeleton struct, first-class entity IO hasn't been added yet.
@@ -135,9 +172,15 @@ impl QuakeClass for Visibility {
 #[reflect(Default, Serialize, Deserialize)]
 pub struct Target {
 	/// If [`Some`], when this entity's IO fires, it will activate all entities with its [`Targetable::targetname`] set to this, with whatever input that functionality that entity has set up.
-	pub target: Option<String>,
+	pub target: TargetDestination,
+}
+
+#[base_class(classname("__kill_target"))]
+#[derive(Debug, Clone, SmartDefault, Serialize, Deserialize)]
+#[reflect(Default, Serialize, Deserialize)]
+pub struct KillTarget {
 	/// If [`Some`], when this entity's IO fires, it will kill all entities with its [`Targetable::targetname`] set to this.
-	pub killtarget: Option<String>,
+	pub killtarget: TargetDestination,
 }
 
 /// Quake entity IO - Able to be targeted from a [`Target`] component.
@@ -148,5 +191,5 @@ pub struct Target {
 #[reflect(Default, Serialize, Deserialize)]
 pub struct Targetable {
 	/// The name for entities with [`Target`] components to point to.
-	pub targetname: Option<String>,
+	pub targetname: TargetSource,
 }
