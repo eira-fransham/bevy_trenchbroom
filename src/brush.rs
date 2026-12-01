@@ -111,13 +111,13 @@ impl Brush {
 			surfaces: brush
 				.iter()
 				.map(|surface| BrushSurface {
-					plane: BrushPlane::from_triangle(surface.half_space.map(|half_space| DVec3::from(half_space))),
+					plane: BrushPlane::from_triangle(surface.half_space.map(DVec3::from)),
 					texture: surface.texture.to_string_lossy().to_string(),
 					uv: BrushUV {
 						offset: DVec2::from(surface.alignment.offset).as_vec2(),
 						rotation: surface.alignment.rotation as f32,
 						scale: DVec2::from(surface.alignment.scale).as_vec2(),
-						axes: surface.alignment.axes.map(|axes| axes.map(|axes_vec| DVec3::from(axes_vec))),
+						axes: surface.alignment.axes.map(|axes| axes.map(DVec3::from)),
 					},
 				})
 				.collect(),

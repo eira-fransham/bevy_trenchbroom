@@ -3,16 +3,14 @@ pub mod lighting;
 pub mod loader;
 
 use brush::{BrushPlane, ConvexHull};
-use class::ErasedQuakeClass;
 use config::{EmbeddedTextureLoadView, TextureLoadView};
-use geometry::{Brushes, MapGeometryTexture};
+use geometry::MapGeometryTexture;
 #[cfg(feature = "client")]
 use lighting::AnimatedLighting;
 use loader::BspLoader;
-use qbsp::data::texture::EmbeddedTextureName;
-use qmap::{QuakeMapEntities, QuakeMapEntity};
+use qmap::QuakeMapEntities;
 
-use crate::{geometry::BrushesAsset, util::BevyTrenchbroomCoordinateConversions, *};
+use crate::{geometry::BrushesAsset, *};
 
 pub struct BspPlugin;
 impl Plugin for BspPlugin {
@@ -110,19 +108,4 @@ impl ConvexHull for BrushHull {
 pub struct BspEmbeddedTexture {
 	pub image: Handle<Image>,
 	pub material: Handle<GenericMaterial>,
-}
-
-fn get_model_idx(map_entity: &QuakeMapEntity, class: &ErasedQuakeClass) -> Option<usize> {
-	// Worldspawn always has model 0
-	if class.info.name == "worldspawn" {
-		return Some(0);
-	}
-
-	let model_property = map_entity.get::<String>("model").ok()?;
-	let model_property_trimmed = model_property.trim_start_matches('*');
-	// If there wasn't a * at the start, this is invalid
-	if model_property_trimmed == model_property {
-		return None;
-	}
-	model_property_trimmed.parse::<usize>().ok()
 }

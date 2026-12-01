@@ -1,6 +1,6 @@
 use core::fmt;
 #[cfg(feature = "bsp")]
-use qbsp::{BspFormat, data::texture::EmbeddedTextureName};
+use qbsp::BspFormat;
 use std::any::type_name;
 
 use super::*;

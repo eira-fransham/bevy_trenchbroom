@@ -30,7 +30,7 @@ plugin_group! {
 
 /// Reads the `origin` property, converting it to Bevy's coordinate space. Defaults to [`Vec3::ZERO`].
 pub fn read_translation_from_entity(src_entity: &QuakeMapEntity) -> Result<Vec3, QuakeEntityError> {
-	Ok(src_entity.get::<Vec3>("origin").with_default(Vec3::ZERO)?)
+	src_entity.get::<Vec3>("origin").with_default(Vec3::ZERO)
 }
 
 /// Tries to read `mangle`, `angles`, and `angle` in that order to produce a quaternion. Defaults to [`Quat::IDENTITY`].

@@ -1,6 +1,5 @@
 use bsp::*;
 use loader::BspLoadCtx;
-use qbsp::data::texture::EmbeddedTextureName;
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::*;
