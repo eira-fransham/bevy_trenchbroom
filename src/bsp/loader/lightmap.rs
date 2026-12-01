@@ -7,6 +7,7 @@ use bevy::{
 use bsp::*;
 use lighting::{AnimatedLightingType, new_animated_lighting_output_image};
 use qbsp::mesh::lightmap::ComputeLightmapAtlasError;
+use std::fs;
 
 /// Writes lightmaps to target/lightmaps folder
 const WRITE_DEBUG_FILES: bool = false;
@@ -46,7 +47,7 @@ impl BspLightmap {
 				}
 
 				let output = ctx.load_context.add_labeled_asset(
-					"LightmapOutput".s(),
+					"LightmapOutput".to_string(),
 					new_animated_lighting_output_image(
 						Extent3d {
 							width: size.x,
@@ -80,7 +81,7 @@ impl BspLightmap {
 				});
 
 				let styles = ctx.load_context.add_labeled_asset(
-					"LightmapStyles".s(),
+					"LightmapStyles".to_string(),
 					Image::new(
 						Extent3d {
 							width: size.x,
@@ -95,7 +96,7 @@ impl BspLightmap {
 				);
 
 				let handle = ctx.load_context.add_labeled_asset(
-					"LightmapAnimator".s(),
+					"LightmapAnimator".to_string(),
 					AnimatedLighting {
 						ty: AnimatedLightingType::Lightmap,
 						output: output.clone(),

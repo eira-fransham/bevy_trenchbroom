@@ -40,8 +40,9 @@ pub struct Bsp {
 	pub embedded_textures: HashMap<String, BspEmbeddedTexture>,
 	#[cfg(feature = "client")]
 	pub lightmap: Option<Handle<AnimatedLighting>>,
+	/// Irradiance volumes loaded from the BSP's light grids. Their light probes are spawned in model 0 (worldspawn).
 	#[cfg(feature = "client")]
-	pub irradiance_volume: Option<Handle<AnimatedLighting>>,
+	pub irradiance_volumes: Vec<Handle<AnimatedLighting>>,
 	/// Models for brush entities (world geometry).
 	pub raw_models: Vec<BspModel>,
 	pub models: Vec<Handle<WorldAsset>>,
@@ -50,6 +51,9 @@ pub struct Bsp {
 	/// The entities parsed from the map that was used to construct the scene.
 	pub entities: QuakeMapEntities,
 	/// The transform to apply to the models to convert them to Bevy's coordinate system.
+	///
+	/// Models (including brushes and irradiance volume light probes) are in TrenchBroom/Quake space, so should be spawned under an entity with this transform.
+	/// Irradiance volume directions are baked assuming this rotation, as Bevy samples them using world-space normals.
 	pub transform: Transform,
 }
 
@@ -59,6 +63,7 @@ pub struct BspMesh {
 	pub name: String,
 	pub mesh: Handle<Mesh>,
 	pub material: Handle<GenericMaterial>,
+	#[cfg(feature = "client")]
 	pub lightmap: Option<Handle<AnimatedLighting>>,
 }
 

@@ -4,11 +4,11 @@
 use bevy::ecs::{lifecycle::HookContext, world::DeferredWorld};
 use bevy::math::*;
 use bevy::prelude::*;
+use bevy_trenchbroom::bsp::Bsp;
 use bevy_trenchbroom::class::builtin::*;
 use bevy_trenchbroom::fgd::FgdFlags;
 use bevy_trenchbroom::prelude::*;
 use enumflags2::*;
-use nil::prelude::*;
 
 #[solid_class(base(BspSolidEntity))]
 #[derive(Default)]
@@ -65,7 +65,7 @@ fn main() {
 		.add_plugins(
 			DefaultPlugins
 				.set(AssetPlugin {
-					file_path: "../../assets".s(),
+					file_path: "../../assets".to_string(),
 					..default()
 				})
 				.set(ImagePlugin::default_nearest()),
@@ -78,7 +78,21 @@ fn main() {
 		))
 		.add_plugins(example_commons::ExampleCommonsPlugin)
 		.add_systems(PostStartup, setup_scene)
+		.add_systems(Update, apply_bsp_transform)
 		.run();
+}
+
+/// BSP models are loaded in TrenchBroom space. Once the BSP is loaded, this sets the entity's transform to [`Bsp::transform`] to convert it into Bevy space.
+///
+/// This is required for irradiance volumes to look correct, as their directions are baked assuming this transform.
+#[derive(Component)]
+struct ApplyBspTransform(Handle<Bsp>);
+
+fn apply_bsp_transform(mut commands: Commands, query: Query<(Entity, &ApplyBspTransform)>, bsps: Res<Assets<Bsp>>) {
+	for (entity, apply) in &query {
+		let Some(bsp) = bsps.get(&apply.0) else { continue };
+		commands.entity(entity).insert(bsp.transform).remove::<ApplyBspTransform>();
+	}
 }
 
 fn setup_scene(mut commands: Commands, asset_server: Res<AssetServer>) {
@@ -94,8 +108,11 @@ fn setup_scene(mut commands: Commands, asset_server: Res<AssetServer>) {
 		]));
 	}
 
-	let map = std::env::args().nth(1).unwrap_or("example.bsp".s());
-	commands.spawn(WorldAssetRoot(asset_server.load(format!("maps/{map}#Model0"))));
+	let map = std::env::args().nth(1).unwrap_or("example.bsp".to_string());
+	commands.spawn((
+		WorldAssetRoot(asset_server.load(format!("maps/{map}#Model0"))),
+		ApplyBspTransform(asset_server.load(format!("maps/{map}"))),
+	));
 
 	#[cfg(feature = "example_client")]
 	commands.spawn((

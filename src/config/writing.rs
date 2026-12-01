@@ -1,4 +1,5 @@
 use bevy_reflect::TypeRegistry;
+use std::{env, fs, io, path::Path};
 
 use crate::fgd::write_fgd;
 
@@ -114,7 +115,7 @@ impl TrenchBroomConfig {
 		Ok(())
 	}
 
-	fn get_default_trenchbroom_userdata_path(&self) -> Result<PathBuf, DefaultTrenchBroomUserdataDirError> {
+	pub fn get_default_trenchbroom_userdata_path(&self) -> Result<PathBuf, DefaultTrenchBroomUserdataDirError> {
 		let trenchbroom_userdata = if cfg!(target_os = "linux") {
 			env::home_dir().map(|path| path.join(".TrenchBroom"))
 		} else if cfg!(target_os = "windows") {
@@ -138,7 +139,7 @@ impl TrenchBroomConfig {
 	}
 
 	/// Gets $TRENCHBROOM_DIR/Preferences.json
-	fn get_default_preferences_path(&self) -> Result<PathBuf, DefaultTrenchBroomUserdataDirError> {
+	pub fn get_default_preferences_path(&self) -> Result<PathBuf, DefaultTrenchBroomUserdataDirError> {
 		let trenchbroom_userdata = self.get_default_trenchbroom_userdata_path()?;
 		let preferences_path = trenchbroom_userdata.join("Preferences.json");
 
@@ -146,7 +147,7 @@ impl TrenchBroomConfig {
 	}
 
 	/// Gets $TRENCHBROOM_DIR/games/$NAME
-	fn get_default_trenchbroom_game_config_path(&self) -> Result<PathBuf, DefaultTrenchBroomGameConfigError> {
+	pub fn get_default_trenchbroom_game_config_path(&self) -> Result<PathBuf, DefaultTrenchBroomGameConfigError> {
 		let trenchbroom_userdata = self
 			.get_default_trenchbroom_userdata_path()
 			.map_err(DefaultTrenchBroomGameConfigError::UserdataDirError)?;
@@ -229,14 +230,13 @@ impl TrenchBroomConfig {
 			"name": self.name.clone(),
 			"fileformats": self.file_formats.iter().map(|format| jzon::object! { "format": format.config_str() }).collect::<Vec<_>>(),
 			"filesystem": {
-				"searchpath": self.assets_path.s(),
+				"searchpath": self.assets_path.to_string_lossy().as_ref(),
 				"packageformat": { "extension": self.package_format.extension(), "format": self.package_format.format() }
 			},
 			"materials": {
-				"root": self.material_root.s(),
+				"root": self.material_root.to_string_lossy().as_ref(),
 				// .D is required for WADs to work
 				"extensions": self.texture_extensions.clone(),
-				"palette": self.texture_palette.s(),
 				"attribute": "wad",
 				"excludes": self.texture_exclusions.clone(),
 			},
@@ -255,6 +255,14 @@ impl TrenchBroomConfig {
 		if let Some(icon) = &self.icon {
 			fs::write(folder.join("Icon.png"), icon)?;
 			json.insert("icon", "Icon.png").unwrap();
+		}
+
+		#[cfg(feature = "bsp")]
+		if let Some(palette_path) = &self.texture_palette {
+			json.get_mut("materials")
+				.unwrap()
+				.insert("palette", palette_path.to_string_lossy().as_ref())
+				.unwrap();
 		}
 
 		let insert_defaults = self.default_face_attributes.is_any_set();

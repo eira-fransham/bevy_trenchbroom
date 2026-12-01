@@ -5,6 +5,7 @@ use crate::{
 use bevy::asset::io::AssetSourceId;
 #[cfg(feature = "bsp")]
 use bsp::GENERIC_MATERIAL_PREFIX;
+use std::path::Path;
 
 use super::*;
 
@@ -46,7 +47,7 @@ impl TrenchBroomConfig {
 	/// - Names the entity based on the classname, and `targetname` if the property exists.
 	/// - Handles [`TrenchBroomConfig::global_transform_application`]
 	pub fn default_pre_scene_spawn_hook(view: &mut QuakeClassSpawnView) -> anyhow::Result<()> {
-		let classname = view.src_entity.classname()?.s();
+		let classname = view.src_entity.classname()?.to_string();
 
 		let mut ent = view.world.entity_mut(view.entity);
 
@@ -103,7 +104,7 @@ impl TrenchBroomConfig {
 	/// - Adds [`Visibility`] and [`Transform`] components if they aren't in the entity, as it is needed to clear up warnings for child meshes.
 	/// - Adds [`GenericMaterial3d`]s.
 	pub fn default_post_scene_spawn_hook(view: &mut QuakeClassSpawnView) -> anyhow::Result<()> {
-		let classname = view.src_entity.classname()?.s();
+		let classname = view.src_entity.classname()?.to_string();
 
 		let mut ent = view.world.entity_mut(view.entity);
 

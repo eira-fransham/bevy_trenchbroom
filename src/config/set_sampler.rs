@@ -1,7 +1,7 @@
 use bevy::{image::ImageSampler, prelude::*};
 use bevy_materialize::prelude::*;
 
-use crate::{TrenchBroomServer, geometry::MapGeometry};
+use crate::{TrenchBroomServer, geometry::BrushGeometry};
 
 use super::ConfigPlugin;
 
@@ -11,12 +11,12 @@ fn samplers_eq(a: &ImageSampler, b: &ImageSampler) -> bool {
 }
 
 impl ConfigPlugin {
-	/// Sets the samplers of any images within the materials within entities with [`MapGeometry`] components to [`TrenchBroomConfig::texture_sampler`](super::TrenchBroomConfig::texture_sampler).
+	/// Sets the samplers of any images within the materials within entities with [`BrushGeometry`] components to [`TrenchBroomConfig::texture_sampler`](super::TrenchBroomConfig::texture_sampler).
 	///
 	/// This is pretty hacky, but i can't think of a better solution. Oh well!
 	pub fn set_image_samplers(
 		mut commands: Commands,
-		map_geometry_query: Query<&GenericMaterial3d, With<MapGeometry>>,
+		map_geometry_query: Query<&GenericMaterial3d, With<BrushGeometry>>,
 		generic_materials: Res<Assets<GenericMaterial>>,
 		mut image_events: MessageReader<AssetEvent<Image>>,
 		asset_server: Res<AssetServer>,

@@ -1,5 +1,6 @@
 //! Data types split off from the main lighting module for organization.
 use bevy::render::{RenderApp, extract_resource::ExtractResource, render_asset::RenderAsset, render_resource::*};
+use core::fmt;
 use ser::SerializeStruct;
 
 use crate::*;

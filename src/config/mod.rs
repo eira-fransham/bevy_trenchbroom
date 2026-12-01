@@ -1,10 +1,13 @@
-flat! {
-	hooks;
-	main_impl;
-	manifest;
-	tb_types;
-	writing;
-}
+use std::{borrow::Cow, path::PathBuf};
+mod hooks;
+pub use hooks::*;
+mod main_impl;
+mod manifest;
+pub use manifest::*;
+mod tb_types;
+pub use tb_types::*;
+mod writing;
+pub use writing::*;
 
 pub use crate::bevy_materialize::load::simple::SimpleGenericMaterialLoader;
 use bevy::{
@@ -63,26 +66,23 @@ pub struct TrenchBroomConfig {
 	/// The supported extensions of your texture files. This is also used for material loading as a fallback. (Default: ["png"])
 	///
 	/// Each one of these adds a filesystem call to check if the file exists when loading loose textures, so try to keep this to what you absolutely need.
-	#[default(["png".s()].into())]
+	#[default(["png".to_string()].into())]
 	#[builder(into)]
 	pub texture_extensions: Vec<String>,
-	/// The palette file path and data used for WADs. The path roots from your [`AssetServer`]'s assets folder.
+	/// For BSPs, the palette file path and data used for WADs. The path roots from your [`AssetServer`]'s assets folder.
 	///
 	/// For the default quake palette (what you most likely want to use), there is a [free download on the Quake wiki](https://quakewiki.org/wiki/File:quake_palette.zip),
 	/// and a copy distributed by `qbsp` in the form of [`QUAKE_PALETTE`].
 	///
+	/// If [`None`], [`QUAKE_PALETTE`] is used, and no palette is written to the TrenchBroom game config.
+	///
 	/// If TrenchBroom can't find this palette file, all WAD textures will be black. If `bevy_trenchbroom` can't find the file, it will default to [`QUAKE_PALETTE`].
 	///
-	/// (Default: "palette.lmp")
+	/// (Default: None)
 	#[cfg(feature = "bsp")]
 	#[builder(into)]
-	#[default("palette.lmp".into())]
-	pub texture_palette: PathBuf,
-	/// For BSPs.
-	#[cfg(not(feature = "bsp"))]
-	#[builder(into)]
-	#[default("palette.lmp".into())]
-	pub texture_palette: PathBuf,
+	#[default(None)]
+	pub texture_palette: Option<PathBuf>,
 
 	/// Patterns to match to exclude certain texture files from showing up in-editor. (Default: [`TrenchBroomConfig::default_texture_exclusions`]).
 	#[builder(into)]
@@ -94,7 +94,7 @@ pub struct TrenchBroomConfig {
 	#[builder(into)]
 	pub entity_default_color: Vec4,
 	/// An expression to evaluate how big entities' models are. Any instances of the string "%%scale%%" will be replaced wit with this config's scale. (Default: `{{ scale == undefined -> %%scale%%, scale }}``)
-	#[default(Some("{{ scale == undefined -> %%scale%%, scale }}".s()))]
+	#[default(Some("{{ scale == undefined -> %%scale%%, scale }}".to_string()))]
 	#[builder(into)]
 	pub entity_scale_expression: Option<String>,
 	/// Whether to set property defaults into an entity on creation, or leave them to use the default value that is defined in entity definitions. It is not recommended to use this.
@@ -143,7 +143,7 @@ pub struct TrenchBroomConfig {
 	/// Each one of these adds a filesystem call to check if the file exists when loading loose textures, so try to keep this to what you absolutely need.
 	///
 	/// (Default: "toml" because the default material deserializer is toml)
-	#[default(["toml".s()].into())]
+	#[default(["toml".to_string()].into())]
 	#[builder(into)]
 	pub generic_material_extensions: Vec<String>,
 
@@ -157,15 +157,6 @@ pub struct TrenchBroomConfig {
 	#[cfg(all(feature = "client", feature = "bsp"))]
 	#[default(500.)]
 	pub default_irradiance_volume_intensity: f32,
-	/// Multipliers to the colors of BSP loaded irradiance volumes depending on direction.
-	///
-	/// This is because light-grid-loaded irradiance volumes don't have any directionality.
-	/// This fakes it, making objects within look a little nicer.
-	///
-	/// (Default: [`IrradianceVolumeMultipliers::SLIGHT_SHADOW`])
-	#[cfg(all(feature = "client", feature = "bsp"))]
-	#[default(IrradianceVolumeMultipliers::SLIGHT_SHADOW)]
-	pub irradiance_volume_multipliers: IrradianceVolumeMultipliers,
 
 	/// Whether to ignore map entity spawning errors for not having an entity definition for the map entity in question's classname. (Default: false)
 	pub suppress_invalid_entity_definitions: bool,
@@ -223,7 +214,7 @@ pub struct TrenchBroomConfig {
 	pub embedded_texture_cutouts: bool,
 
 	/// Set of textures to skip meshes of on map load. (Default: `["clip", "skip", "__TB_empty"]`)
-	#[default(["clip".s(), "skip".s(), "__TB_empty".s()].into())]
+	#[default(["clip".to_string(), "skip".to_string(), "__TB_empty".to_string()].into())]
 	#[builder(into)]
 	pub auto_remove_textures: HashSet<String>,
 
@@ -232,7 +223,7 @@ pub struct TrenchBroomConfig {
 	/// This allows, for example, your `func_rotate` entity to easily rotate around a specific point.
 	///
 	/// (Default: `["origin"]`)
-	#[default(["origin".s()].into())]
+	#[default(["origin".to_string()].into())]
 	#[builder(into)]
 	pub origin_textures: HashSet<String>,
 

@@ -8,166 +8,157 @@ use bevy::{
 use bsp::*;
 use lighting::{AnimatedLightingHandle, AnimatedLightingType, new_animated_lighting_output_image};
 use ndshape::{RuntimeShape, Shape};
-use qbsp::data::bspx::LightGridCell;
+use qbsp::{
+	bspx::{LightGridOctree, LightGridSample, LightGridSampleDirection},
+	data::bspx::LightGridCell,
+};
 
-pub fn load_irradiance_volume(ctx: &mut BspLoadCtx, world: &mut World) -> anyhow::Result<Option<Handle<AnimatedLighting>>> {
-	let config = &ctx.loader.tb_server.config;
-
-	if config.no_bsp_lighting {
-		return Ok(None);
+/// Loads an irradiance volume for each light grid in the BSP (from the `LIGHTGRIDS` BSPX lump if available, else `LIGHTGRID_OCTREE`),
+/// spawning a light probe entity for each as a child of `parent` in `world`.
+///
+/// Light grids are map-global, so this should be called with the world of model 0 (worldspawn).
+///
+/// The light probes are in TrenchBroom/Quake space, like the rest of the BSP's models, and must be spawned under [`Bsp::transform`].
+/// Bevy picks irradiance volume directions using *world-space* normals, so the directional samples are stored assuming that
+/// the probe is transformed into Bevy's coordinate system by [`Bsp::transform`].
+pub fn load_irradiance_volumes(ctx: &mut BspLoadCtx, world: &mut World, parent: Entity) -> Vec<Handle<AnimatedLighting>> {
+	if ctx.loader.tb_server.config.no_bsp_lighting {
+		return vec![];
 	}
 
-	// Calculate irradiance volumes for light grids.
-	// Right now we just have one big irradiance volume for the entire map, this means the volume has to be less than 682 (2048/3 (z axis is 3x)) cells in size.
-	Ok(if let Some(light_grid) = &ctx.data.bspx.light_grid_octree {
-		let grid_mins = light_grid.mins;
-		// We add 1 to the size because the volume has to be offset by half a step to line up, and as such sometimes doesn't fill the full space
-		let grid_size = light_grid.size.yzx() + 1;
-		let grid_step = light_grid.step;
+	if let Some(light_grids) = &ctx.data.bspx.light_grids {
+		light_grids
+			.iter()
+			.enumerate()
+			.map(|(grid_idx, light_grid)| load_irradiance_volume(ctx, world, parent, light_grid, grid_idx))
+			.collect()
+	} else if let Some(light_grid) = &ctx.data.bspx.light_grid_octree {
+		vec![load_irradiance_volume(ctx, world, parent, light_grid, 0)]
+	} else {
+		vec![]
+	}
+}
 
-		let mut input_builders: [Option<IrradianceVolumeBuilder>; 4] = [(); 4].map(|_| None);
+fn load_irradiance_volume<Sample: LightGridSample>(
+	ctx: &mut BspLoadCtx,
+	world: &mut World,
+	parent: Entity,
+	light_grid: &LightGridOctree<Sample>,
+	grid_idx: usize,
+) -> Handle<AnimatedLighting> {
+	// The volume's grid is laid out along the light probe's local axes, which are TrenchBroom/Quake axes.
+	// Right now we have one irradiance volume per light grid, this means each axis of the grid is limited by the max 3D texture size (2048),
+	// with Y limited to 1024 (2x for negative directions), and Z (up) limited to 682 (3x for the 3 axes).
+	let grid_mins = light_grid.mins;
+	// We add 1 to the size because the volume has to be offset by half a step to line up, and as such sometimes doesn't fill the full space
+	let grid_size = light_grid.size + 1;
+	let grid_step = light_grid.step;
 
-		let new_builder = || IrradianceVolumeBuilder::new(grid_size, [0, 0, 0, 255], config.irradiance_volume_multipliers);
+	let mut input_builders: [Option<IrradianceVolumeBuilder>; 4] = [(); 4].map(|_| None);
 
-		let mut style_map_builder = IrradianceVolumeBuilder::new(grid_size, [255; 4], IrradianceVolumeMultipliers::IDENTITY);
+	let new_builder = || IrradianceVolumeBuilder::new(grid_size, [0, 0, 0, 255]);
 
-		for leaf in &light_grid.leafs {
-			let leaf_mins = leaf.mins.yzx();
-			let leaf_size = leaf.size().yzx();
+	let mut style_map_builder = IrradianceVolumeBuilder::new(grid_size, [255; 4]);
 
-			for x in 0..leaf_size.x {
-				for y in 0..leaf_size.y {
-					for z in 0..leaf_size.z {
-						let LightGridCell::Filled(samples) = leaf.get_cell(z, x, y) else { continue };
-						let dest = uvec3(x + leaf_mins.x, y + leaf_mins.y, z + leaf_mins.z);
-						let mut style_map: [u8; 4] = [255; 4];
+	for leaf in &light_grid.leafs {
+		let leaf_size = leaf.size();
 
-						for (slot_idx, sample) in samples.into_iter().enumerate() {
-							if slot_idx >= 4 {
-								error!(
-									"Light grid cell at {} has more than 4 samples! Data past sample 4 will be thrown away!",
-									leaf_mins + uvec3(x, y, z)
-								);
-								break;
-							}
+		for x in 0..leaf_size.x {
+			for y in 0..leaf_size.y {
+				for z in 0..leaf_size.z {
+					let LightGridCell::Filled(samples) = leaf.get_cell(x, y, z) else { continue };
+					let dest = leaf.mins + uvec3(x, y, z);
+					let mut style_map: [u8; 4] = [255; 4];
 
-							let [r, g, b] = sample.color;
-
-							input_builders[slot_idx].get_or_insert_with(new_builder).put_all(dest, [r, g, b, 255]);
-							style_map[slot_idx] = sample.style.0;
+					for (slot_idx, sample) in samples.iter().enumerate() {
+						if slot_idx >= 4 {
+							warn!("Light grid cell at {dest} has more than 4 samples! Data past sample 4 will be thrown away!");
+							break;
 						}
 
-						style_map_builder.put_all(dest, style_map);
+						input_builders[slot_idx].get_or_insert_with(new_builder).put_sample(dest, *sample);
+						style_map[slot_idx] = sample.style().0;
 					}
+
+					style_map_builder.put_all(dest, style_map);
 				}
 			}
 		}
+	}
 
-		// This is pretty much instructed by FTE docs
-		flood_non_filled(&mut input_builders, &mut style_map_builder, &new_builder);
+	// This is pretty much instructed by FTE docs
+	flood_non_filled(&mut input_builders, &mut style_map_builder, &new_builder);
 
-		let full_size = IrradianceVolumeBuilder::full_size(grid_size);
+	let full_size = IrradianceVolumeBuilder::full_size(grid_size);
 
-		let mut slot_idx = 0;
-		let input = input_builders.map(|builder| {
-			let mut image = builder.map(IrradianceVolumeBuilder::build).unwrap_or_else(|| {
-				Image::new_fill(
-					Extent3d {
-						width: 1,
-						height: 1,
-						depth_or_array_layers: 1,
-					},
-					TextureDimension::D3,
-					&[0; 4],
-					TextureFormat::Rgba8UnormSrgb,
-					RenderAssetUsages::RENDER_WORLD,
-				)
-			});
-			image.sampler = ImageSampler::linear();
-
-			let handle = ctx.load_context.add_labeled_asset(format!("IrradianceVolumeSlot{slot_idx}"), image);
-			slot_idx += 1;
-			handle
-		});
-
-		let output = ctx.load_context.add_labeled_asset(
-			"IrradianceVolume".s(),
-			new_animated_lighting_output_image(
+	let mut slot_idx = 0;
+	let input = input_builders.map(|builder| {
+		let mut image = builder.map(IrradianceVolumeBuilder::build).unwrap_or_else(|| {
+			Image::new_fill(
 				Extent3d {
-					width: full_size.x,
-					height: full_size.y,
-					depth_or_array_layers: full_size.z,
+					width: 1,
+					height: 1,
+					depth_or_array_layers: 1,
 				},
 				TextureDimension::D3,
-			),
-		);
+				&[0; 4],
+				TextureFormat::Rgba8UnormSrgb,
+				RenderAssetUsages::RENDER_WORLD,
+			)
+		});
+		image.sampler = ImageSampler::linear();
 
-		let mut style_map_image = style_map_builder.build();
-		style_map_image.texture_descriptor.format = TextureFormat::Rgba8Uint;
+		let handle = ctx
+			.load_context
+			.add_labeled_asset(format!("IrradianceVolume{grid_idx}Slot{slot_idx}"), image);
+		slot_idx += 1;
+		handle
+	});
 
-		let styles = ctx.load_context.add_labeled_asset("IrradianceVolumeStyleMap".s(), style_map_image);
-
-		let animated_lighting_handle = ctx.load_context.add_labeled_asset(
-			"IrradianceVolumeAnimator".s(),
-			AnimatedLighting {
-				ty: AnimatedLightingType::IrradianceVolume,
-				output,
-				input,
-				styles,
+	let output = ctx.load_context.add_labeled_asset(
+		format!("IrradianceVolume{grid_idx}"),
+		new_animated_lighting_output_image(
+			Extent3d {
+				width: full_size.x,
+				height: full_size.y,
+				depth_or_array_layers: full_size.z,
 			},
-		);
+			TextureDimension::D3,
+		),
+	);
 
-		let scale: Vec3 = grid_size.as_vec3() * grid_step;
+	let mut style_map_image = style_map_builder.build();
+	style_map_image.texture_descriptor.format = TextureFormat::Rgba8Uint;
 
-		world.spawn((
-			Name::new("Light Grid Irradiance Volume"),
-			LightProbe::default(),
-			AnimatedLightingHandle(animated_lighting_handle.clone()),
-			Transform {
-				translation: grid_mins + scale / 2. - Vec3::from_array(grid_step.to_array()) / 2.,
-				scale,
-				..default()
-			},
-		));
+	let styles = ctx
+		.load_context
+		.add_labeled_asset(format!("IrradianceVolume{grid_idx}StyleMap"), style_map_image);
 
-		Some(animated_lighting_handle)
-	} else {
-		None
-	})
-}
+	let animated_lighting_handle = ctx.load_context.add_labeled_asset(
+		format!("IrradianceVolume{grid_idx}Animator"),
+		AnimatedLighting {
+			ty: AnimatedLightingType::IrradianceVolume,
+			output,
+			input,
+			styles,
+		},
+	);
 
-#[derive(Debug, Clone, Copy)]
-pub struct IrradianceVolumeMultipliers {
-	pub x: [f32; 3],
-	pub y: [f32; 3],
-	pub z: [f32; 3],
-	pub neg_x: [f32; 3],
-	pub neg_y: [f32; 3],
-	pub neg_z: [f32; 3],
-}
-impl IrradianceVolumeMultipliers {
-	pub const IDENTITY: Self = Self {
-		x: [1.; 3],
-		y: [1.; 3],
-		z: [1.; 3],
-		neg_x: [1.; 3],
-		neg_y: [1.; 3],
-		neg_z: [1.; 3],
-	};
+	let scale: Vec3 = grid_size.as_vec3() * grid_step;
 
-	pub const SLIGHT_SHADOW: Self = Self {
-		x: [1.2; 3],
-		y: [1.4; 3],
-		z: [1.1; 3],
-		neg_x: [0.9; 3],
-		neg_y: [0.7; 3],
-		neg_z: [1.; 3],
-	};
-}
-impl Default for IrradianceVolumeMultipliers {
-	fn default() -> Self {
-		Self::IDENTITY
-	}
+	// `LightProbe` is added automatically as a required component of `IrradianceVolume`, which is inserted by `BspLightingPlugin::insert_animated_lightmaps`.
+	world.spawn((
+		Name::new(format!("Light Grid Irradiance Volume {grid_idx}")),
+		AnimatedLightingHandle(animated_lighting_handle.clone()),
+		Transform {
+			translation: grid_mins + scale / 2. - grid_step / 2.,
+			scale,
+			..default()
+		},
+		ChildOf(parent),
+	));
+
+	animated_lighting_handle
 }
 
 /// Little helper API to create irradiance volumes for BSPs.
@@ -177,10 +168,9 @@ struct IrradianceVolumeBuilder {
 	full_shape: RuntimeShape<u32, 3>,
 	data: Vec<[u8; 4]>,
 	filled: Vec<bool>,
-	multipliers: IrradianceVolumeMultipliers,
 }
 impl IrradianceVolumeBuilder {
-	pub fn new(size: UVec3, default_color: [u8; 4], multipliers: IrradianceVolumeMultipliers) -> Self {
+	pub fn new(size: UVec3, default_color: [u8; 4]) -> Self {
 		let size: UVec3 = size;
 		let full_size = Self::full_size(size);
 		let shape = RuntimeShape::<u32, 3>::new(full_size.to_array());
@@ -190,7 +180,6 @@ impl IrradianceVolumeBuilder {
 			full_shape: shape,
 			data: vec![default_color; vec_size],
 			filled: vec![false; vec_size],
-			multipliers,
 		}
 	}
 
@@ -214,37 +203,45 @@ impl IrradianceVolumeBuilder {
 
 	#[inline]
 	#[track_caller]
-	pub fn put(&mut self, pos: UVec3, dir: IrradianceVolumeDirection, color: [u8; 4]) {
+	fn put(&mut self, pos: UVec3, dir: IrradianceVolumeDirection, color: [u8; 4]) {
 		let idx = self.linearize(pos, dir);
 
 		self.data[idx] = color;
 		self.filled[idx] = true;
 	}
 
+	/// It's own function to make the usages below single-line.
+	#[inline]
+	#[track_caller]
+	fn put3(&mut self, pos: UVec3, dir: IrradianceVolumeDirection, color: [u8; 3]) {
+		let [r, g, b] = color;
+		self.put(pos, dir, [r, g, b, 255]);
+	}
+
+	/// Puts a light grid sample at `pos` (in light probe local, TrenchBroom/Quake, axes).
+	///
+	/// Bevy samples irradiance volume directions using *world-space* normals. As the light probe is transformed into Bevy space by [`Bsp::transform`],
+	/// we map each Bevy world direction to the corresponding TrenchBroom/Quake direction here.
+	#[inline]
+	#[track_caller]
+	pub fn put_sample(&mut self, pos: UVec3, sample: impl LightGridSample) {
+		self.put3(pos, IrradianceVolumeDirection::X, sample.sample(LightGridSampleDirection::NegY));
+		self.put3(pos, IrradianceVolumeDirection::Y, sample.sample(LightGridSampleDirection::PosZ));
+		self.put3(pos, IrradianceVolumeDirection::Z, sample.sample(LightGridSampleDirection::NegX));
+		self.put3(pos, IrradianceVolumeDirection::NEG_X, sample.sample(LightGridSampleDirection::PosY));
+		self.put3(pos, IrradianceVolumeDirection::NEG_Y, sample.sample(LightGridSampleDirection::NegZ));
+		self.put3(pos, IrradianceVolumeDirection::NEG_Z, sample.sample(LightGridSampleDirection::PosX));
+	}
+
 	#[inline]
 	#[track_caller]
 	pub fn put_all(&mut self, pos: UVec3, color: [u8; 4]) {
-		#[inline]
-		fn clamp(x: f32) -> f32 {
-			x.clamp(0., 255.)
-		}
-
-		#[inline]
-		fn mul_color([r, g, b, a]: [u8; 4], [mul_r, mul_g, mul_b]: [f32; 3]) -> [u8; 4] {
-			[
-				clamp(r as f32 * mul_r) as u8,
-				clamp(g as f32 * mul_g) as u8,
-				clamp(b as f32 * mul_b) as u8,
-				a,
-			]
-		}
-
-		self.put(pos, IrradianceVolumeDirection::X, mul_color(color, self.multipliers.x));
-		self.put(pos, IrradianceVolumeDirection::Y, mul_color(color, self.multipliers.y));
-		self.put(pos, IrradianceVolumeDirection::Z, mul_color(color, self.multipliers.z));
-		self.put(pos, IrradianceVolumeDirection::NEG_X, mul_color(color, self.multipliers.neg_x));
-		self.put(pos, IrradianceVolumeDirection::NEG_Y, mul_color(color, self.multipliers.neg_y));
-		self.put(pos, IrradianceVolumeDirection::NEG_Z, mul_color(color, self.multipliers.neg_z));
+		self.put(pos, IrradianceVolumeDirection::X, color);
+		self.put(pos, IrradianceVolumeDirection::Y, color);
+		self.put(pos, IrradianceVolumeDirection::Z, color);
+		self.put(pos, IrradianceVolumeDirection::NEG_X, color);
+		self.put(pos, IrradianceVolumeDirection::NEG_Y, color);
+		self.put(pos, IrradianceVolumeDirection::NEG_Z, color);
 	}
 
 	pub fn build(self) -> Image {
@@ -354,7 +351,7 @@ fn flood_non_filled(
 	}
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct IrradianceVolumeDirection(UVec3);
 impl IrradianceVolumeDirection {
 	pub fn from_offset(offset: UVec3) -> Option<Self> {
@@ -376,4 +373,60 @@ impl IrradianceVolumeDirection {
 	pub const NEG_X: Self = Self(uvec3(0, 1, 0));
 	pub const NEG_Y: Self = Self(uvec3(0, 1, 1));
 	pub const NEG_Z: Self = Self(uvec3(0, 1, 2));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::util::BevyTrenchbroomCoordinateConversions;
+	use qbsp::bspx::DirectionalLightGridSample;
+
+	/// Bevy samples irradiance volume directions with world-space normals, so each Quake-space light grid direction must end up
+	/// in the irradiance volume direction it maps to under the TrenchBroom to Bevy conversion used by [`Bsp::transform`].
+	#[test]
+	fn directional_samples_match_coordinate_conversion() {
+		let quake_directions = [
+			(LightGridSampleDirection::PosX, Vec3::X),
+			(LightGridSampleDirection::NegX, Vec3::NEG_X),
+			(LightGridSampleDirection::PosY, Vec3::Y),
+			(LightGridSampleDirection::NegY, Vec3::NEG_Y),
+			(LightGridSampleDirection::PosZ, Vec3::Z),
+			(LightGridSampleDirection::NegZ, Vec3::NEG_Z),
+		];
+		let bevy_directions = [
+			(Vec3::X, IrradianceVolumeDirection::X),
+			(Vec3::Y, IrradianceVolumeDirection::Y),
+			(Vec3::Z, IrradianceVolumeDirection::Z),
+			(Vec3::NEG_X, IrradianceVolumeDirection::NEG_X),
+			(Vec3::NEG_Y, IrradianceVolumeDirection::NEG_Y),
+			(Vec3::NEG_Z, IrradianceVolumeDirection::NEG_Z),
+		];
+
+		// A distinct color per Quake direction.
+		let mut colors = [[0; 3]; 6];
+		for (direction, _) in quake_directions {
+			colors[direction as usize] = [direction as u8 * 10 + 10, 0, 0];
+		}
+		let sample = DirectionalLightGridSample {
+			style: LightmapStyle(0),
+			colors,
+		};
+
+		let mut builder = IrradianceVolumeBuilder::new(UVec3::ONE, [0; 4]);
+		builder.put_sample(UVec3::ZERO, sample);
+
+		for (quake_direction, quake_vec) in quake_directions {
+			let bevy_vec = quake_vec.trenchbroom_to_bevy();
+			let (_, volume_direction) = bevy_directions
+				.iter()
+				.find(|(vec, _)| *vec == bevy_vec)
+				.expect("Conversion should map axes to axes");
+
+			assert_eq!(
+				builder.data[builder.linearize(UVec3::ZERO, *volume_direction)][0],
+				sample.colors[quake_direction as usize][0],
+				"Quake direction {quake_direction:?} (Bevy {bevy_vec}) stored in the wrong irradiance volume direction",
+			);
+		}
+	}
 }

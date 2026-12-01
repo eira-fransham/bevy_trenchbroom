@@ -1,9 +1,14 @@
+use core::fmt;
+use std::f32::consts::FRAC_PI_2;
 use std::hash::Hash;
 
+#[cfg(test)]
+use std::mem;
+
 use crate::*;
-use atomicow::CowArc;
-use bevy::asset::{AssetPath, ErasedLoadedAsset, UntypedAssetId};
-use bevy::asset::{RenderAssetUsages, meta::AssetHash};
+#[cfg(test)]
+use bevy::asset::AssetPath;
+use bevy::asset::RenderAssetUsages;
 use bevy::ecs::world::DeferredWorld;
 #[cfg_attr(test, expect(unused_imports))] // See TextureSizeCache::entry
 use bevy::{
@@ -60,20 +65,23 @@ impl Aabb {
 
 // This cursed thing removes boilerplate when dealing with testing related to asset loaders.
 
-#[allow(unused)]
+#[cfg(test)]
+#[expect(dead_code)]
 struct DummyLabeledAsset {
-	asset: ErasedLoadedAsset,
+	asset: bevy::asset::ErasedLoadedAsset,
 	handle: UntypedHandle,
 }
 
 /// Mirror of bevy_asset's private `ErasedAssetIndex`.
-#[allow(unused)]
+#[cfg(test)]
+#[expect(dead_code)]
 struct DummyErasedAssetIndex {
 	index: bevy::asset::AssetIndex,
 	type_id: core::any::TypeId,
 }
 
-#[allow(unused)]
+#[cfg(test)]
+#[expect(dead_code)]
 struct DummyLoadContext<'a> {
 	asset_server: &'a AssetServer,
 	should_load_dependencies: bool,
@@ -81,10 +89,10 @@ struct DummyLoadContext<'a> {
 	asset_path: AssetPath<'static>,
 	dependencies: bevy::platform::collections::HashSet<DummyErasedAssetIndex>,
 	/// Direct dependencies used by this loader.
-	loader_dependencies: bevy::platform::collections::HashMap<AssetPath<'static>, AssetHash>,
+	loader_dependencies: bevy::platform::collections::HashMap<AssetPath<'static>, bevy::asset::meta::AssetHash>,
 	labeled_assets: Vec<DummyLabeledAsset>,
-	label_to_asset_index: bevy::platform::collections::HashMap<CowArc<'static, str>, usize>,
-	asset_id_to_asset_index: bevy::platform::collections::HashMap<UntypedAssetId, usize>,
+	label_to_asset_index: bevy::platform::collections::HashMap<atomicow::CowArc<'static, str>, usize>,
+	asset_id_to_asset_index: bevy::platform::collections::HashMap<bevy::asset::UntypedAssetId, usize>,
 }
 
 /// Hacks a public version of `LoadContext::new()`.
@@ -437,6 +445,30 @@ pub fn angle_to_quat_bevy(angle: f32) -> Quat {
 		angle => Quat::from_rotation_y(angle.to_radians()),
 	}
 }
+
+/// The [`AssetServer`] for a loader to hand to hooks. The [`AssetServer`] owns its loaders, so a loader holding a clone of it is a cycle that never drops.
+/// The world holds the only strong reference instead, and the loader a weak one.
+#[derive(Clone)]
+pub struct LoaderAssetServer(std::sync::Weak<AssetServer>);
+impl LoaderAssetServer {
+	/// The server, while its world is alive.
+	pub fn get(&self) -> anyhow::Result<Arc<AssetServer>> {
+		self.0.upgrade().ok_or_else(|| anyhow::anyhow!("the AssetServer's world is gone"))
+	}
+}
+impl FromWorld for LoaderAssetServer {
+	fn from_world(world: &mut World) -> Self {
+		if !world.contains_resource::<HeldAssetServer>() {
+			let server = world.resource::<AssetServer>().clone();
+			world.insert_resource(HeldAssetServer(Arc::new(server)));
+		}
+		Self(Arc::downgrade(&world.resource::<HeldAssetServer>().0))
+	}
+}
+
+/// The strong side of [`LoaderAssetServer`], dropped with the world.
+#[derive(Resource)]
+struct HeldAssetServer(Arc<AssetServer>);
 
 #[cfg(test)]
 mod tests {

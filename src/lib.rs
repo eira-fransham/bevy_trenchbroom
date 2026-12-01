@@ -2,6 +2,8 @@
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::needless_doctest_main)]
+use parking_lot::RwLock;
+use std::sync::Arc;
 
 // For proc macros to be able to use the `bevy_trenchbroom` path.
 extern crate self as bevy_trenchbroom;
@@ -22,6 +24,8 @@ pub mod fix_default_sampler;
 pub mod geometry;
 #[cfg(feature = "physics-integration")]
 pub mod physics;
+#[cfg(any(feature = "avian_f32", feature = "avian_f64"))]
+pub mod physics_avian;
 pub mod prelude;
 pub mod qmap;
 #[cfg(feature = "client")]
@@ -65,6 +69,9 @@ impl PluginGroup for TrenchBroomPlugins {
 
 		#[cfg(all(not(target_family = "wasm"), feature = "client"))]
 		let builder = builder.add(config::WriteTrenchBroomConfigOnStartPlugin);
+
+		#[cfg(any(feature = "avian_f32", feature = "avian_f64"))]
+		let builder = builder.add(physics::TrenchBroomPhysicsPlugin::new(physics_avian::AvianPhysicsBackend));
 
 		builder
 	}

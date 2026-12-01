@@ -1,4 +1,6 @@
 //! Contains Brush definitions, math, and mesh generation.
+use bevy::platform::collections::HashSet;
+use std::mem;
 
 use crate::*;
 use bevy_mesh::{Indices, PrimitiveTopology};
@@ -103,8 +105,8 @@ pub struct Brush {
 }
 
 impl Brush {
-	/// Converts a brush from [`quake_util`] to a bevy_trenchbroom brush.
-	pub(crate) fn from_quake_util(brush: &quake_util::qmap::Brush) -> Self {
+	/// Converts a brush from the [`quake_map`] crate to a bevy_trenchbroom brush.
+	pub(crate) fn from_quake_map(brush: &quake_map::Brush) -> Self {
 		Self {
 			surfaces: brush
 				.iter()

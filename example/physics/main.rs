@@ -1,9 +1,10 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
+use bevy_trenchbroom::bsp::Bsp;
 use bevy_trenchbroom::config::WriteTrenchBroomConfigOnStartPlugin;
+use bevy_trenchbroom::geometry::LocalSpaceBrushes;
+use bevy_trenchbroom::physics::ConvexCollision;
 use bevy_trenchbroom::prelude::*;
-use bevy_trenchbroom_avian::AvianPhysicsBackend;
-use nil::prelude::*;
 
 #[solid_class]
 pub struct FuncDoor;
@@ -13,7 +14,7 @@ fn main() {
 		.add_plugins(
 			DefaultPlugins
 				.set(AssetPlugin {
-					file_path: "../../assets".s(),
+					file_path: "../../assets".to_string(),
 					..default()
 				})
 				.set(ImagePlugin::default_nearest()),
@@ -21,6 +22,7 @@ fn main() {
 		.add_plugins(example_commons::ExampleCommonsPlugin)
 		.add_systems(Update, make_unlit)
 		.add_plugins(
+			// The `avian_f32` feature automatically adds the Avian physics integration to `TrenchBroomPlugins`.
 			TrenchBroomPlugins(
 				TrenchBroomConfig::new("bevy_trenchbroom_example")
 					.default_solid_scene_hooks(|| SceneHooks::new().convex_collider())
@@ -30,14 +32,29 @@ fn main() {
 			// I use bsp_loading to write the config.
 			.disable::<WriteTrenchBroomConfigOnStartPlugin>(),
 		)
-		.add_plugins((
-			PhysicsPlugins::default(),
-			PhysicsDebugPlugin,
-			TrenchBroomPhysicsPlugin::new(AvianPhysicsBackend),
-		))
+		.add_plugins((PhysicsPlugins::default(), PhysicsDebugPlugin))
 		.add_systems(PostStartup, setup_scene)
+		.add_systems(Update, (apply_bsp_transform, add_bsp_colliders))
 		.add_systems(FixedUpdate, spawn_cubes)
 		.run();
+}
+
+/// Maps are loaded in TrenchBroom space. Once the BSP is loaded, this sets the entity's transform to [`Bsp::transform`] to convert it into Bevy space.
+#[derive(Component)]
+struct ApplyBspTransform(Handle<Bsp>);
+
+fn apply_bsp_transform(mut commands: Commands, query: Query<(Entity, &ApplyBspTransform)>, bsps: Res<Assets<Bsp>>) {
+	for (entity, apply) in &query {
+		let Some(bsp) = bsps.get(&apply.0) else { continue };
+		commands.entity(entity).insert(bsp.transform).remove::<ApplyBspTransform>();
+	}
+}
+
+/// BSP models don't run scene hooks, instead the root entity of each model holds its brushes, so we add colliders to them here.
+fn add_bsp_colliders(mut commands: Commands, query: Query<Entity, (Added<LocalSpaceBrushes>, Without<ConvexCollision>)>) {
+	for entity in &query {
+		commands.entity(entity).insert(ConvexCollision);
+	}
 }
 
 fn spawn_cubes(mut commands: Commands, time: Res<Time>, mut local: Local<Option<Timer>>) {
@@ -59,14 +76,15 @@ fn spawn_cubes(mut commands: Commands, time: Res<Time>, mut local: Local<Option<
 }
 
 fn setup_scene(mut commands: Commands, asset_server: Res<AssetServer>) {
-	commands.spawn((
+	let bsp: Handle<Bsp> = asset_server.load("maps/example.bsp");
+
+	commands.spawn((Transform::from_xyz(-5., 0., 0.), Visibility::default())).with_child((
 		WorldAssetRoot(asset_server.load("maps/example.map#Scene")),
-		Transform::from_xyz(-5., 0., 0.),
+		ApplyBspTransform(bsp.clone()),
 	));
-	commands.spawn((
-		WorldAssetRoot(asset_server.load("maps/example.bsp#Model0")),
-		Transform::from_xyz(5., 0., 0.),
-	));
+	commands
+		.spawn((Transform::from_xyz(5., 0., 0.), Visibility::default()))
+		.with_child((WorldAssetRoot(asset_server.load("maps/example.bsp#Model0")), ApplyBspTransform(bsp)));
 
 	commands.spawn((
 		example_commons::DebugCamera,

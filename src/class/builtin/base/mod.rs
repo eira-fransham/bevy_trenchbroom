@@ -2,10 +2,10 @@ use crate::fgd::{TargetDestination, TargetSource};
 
 use super::*;
 
-flat! {
-	#[cfg(feature = "bsp")]
-	bsp;
-}
+#[cfg(feature = "bsp")]
+mod bsp;
+#[cfg(feature = "bsp")]
+pub use bsp::*;
 
 /// The prefix used by base classes provided by bevy_trenchbroom.
 ///
@@ -136,7 +136,7 @@ impl QuakeClass for Visibility {
 			name: "visibility",
 			title: Some("Visibility"),
 			description: None,
-			default_value: Some(|| "\"Inherited\"".s()),
+			default_value: Some(|| "\"Inherited\"".to_string()),
 		}],
 	};
 
@@ -147,10 +147,10 @@ impl QuakeClass for Visibility {
 			Some("Visible") => Visibility::Visible,
 			None => Visibility::default(),
 			Some(value) => Err(qmap::QuakeEntityError::PropertyParseError {
-				property: "visibility".s(),
-				value: value.s(),
+				property: "visibility".to_string(),
+				value: value.to_string(),
 				required_type: "Visibility",
-				error: "Must be either `Inherited`, `Hidden`, or `Visible`".s(),
+				error: "Must be either `Inherited`, `Hidden`, or `Visible`".to_string(),
 			})?,
 		};
 
